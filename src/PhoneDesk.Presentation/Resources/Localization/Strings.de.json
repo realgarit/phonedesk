@@ -1607,7 +1607,7 @@
   "MigrationPointCallbackOff": "Der Rückruf bleibt ausgeschaltet, weil die Gruppe für seine E-Mail nicht erstellt wird. Schalten Sie ihn von Hand ein.",
   "MigrationPointAccountInUse": "Das Ressourcenkonto dient im Zielmandanten dem Objekt {detail}. Entfernen Sie diese Verknüpfung oder ordnen Sie den Anmeldenamen einer anderen Domäne zu.",
   "MigrationPointGroupNotCreatable": "Microsoft Graph kann keine Verteilerliste, keine E-Mail-aktivierte Sicherheitsgruppe und keine dynamische Gruppe erstellen. Erstellen Sie die Gruppe von Hand und prüfen Sie dann erneut: Der Import verwendet sie über ihren Namen.",
-  "MigrationImportConfirm": "{create} Objekte werden erstellt und {reuse} vorhandene verwendet. Benutzer werden nicht erstellt und Rufnummern nicht kopiert. Fortfahren?",
+  "MigrationImportConfirm": "{steps} Schritte laufen. Sie erstellen {create} Objekte und ergänzen Mitglieder, Lizenzen, Einstellungen und Zuordnungen, auch bei den {reuse} vorhandenen Objekten. Benutzer werden nicht erstellt und Rufnummern nicht kopiert. Fortfahren?",
   "MigrationImportStoppedStatus": "Der Lauf wurde vor seinem Ende beendet: {error} Was er erstellt hat, ist aufgezeichnet. Erstellen Sie erneut, um ihn abzuschließen.",
   "MigrationJournalFailedStatus": "Die Objekte wurden erstellt, aber das Importjournal konnte nicht geschrieben werden: {error} Die nächste Prüfung zeigt sie als belegt.",
   "MigrationPointNameTaken": "Der Name ist im Zielmandanten belegt. Verwenden Sie ein Namenspräfix.",

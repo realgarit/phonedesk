@@ -120,6 +120,9 @@ public enum MigrationImportAction
 /// <summary>One object of the package and what the import does with it.</summary>
 public sealed record MigrationImportItem(string Key, string Kind, string SourceName, string TargetName, MigrationImportAction Action, string Detail);
 
+/// <summary>A step of the run: its kind (group, account, schedule, queue, attendant, update, link) and the object it works on.</summary>
+public sealed record MigrationImportStep(string Key, string Kind, string Name);
+
 /// <summary>
 /// Something the import leaves out or that a person must do after it, or, with
 /// <see cref="Blocking"/>, a reason the import cannot run. <see cref="Code"/> is one of the
@@ -151,8 +154,10 @@ public sealed class MigrationImportPlan
 
     internal JsonObject Steps { get; init; } = new();
 
-    /// <summary>The steps that change the target: objects to create, and members, settings and links still to be made.</summary>
-    public int PendingSteps { get; init; }
+    /// <summary>The steps that change the target: objects to create, and members, licenses, settings and links still to be made.</summary>
+    public IReadOnlyList<MigrationImportStep> Pending { get; init; } = Array.Empty<MigrationImportStep>();
+
+    public int PendingSteps => Pending.Count;
 
     public IEnumerable<MigrationImportPoint> Blockers => Points.Where(point => point.Blocking);
 
@@ -243,7 +248,7 @@ public static class MigrationImport
     private const int RetryDelaySeconds = 15;
 
     // A new resource account is not visible to every service at once. Only these errors are worth a wait.
-    private const string RetryOn = "does not exist|not found|NotFound";
+    private const string RetryOn = "does not exist|not found|NotFound|invalid usage location";
 
     private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
 
@@ -559,7 +564,10 @@ public static class MigrationImport
 
             var steps = new JsonObject { ["existing"] = _existing, ["steps"] = _steps };
             // An audio file that exists is only looked up for the objects that use it: alone it is nothing to do.
-            var pending = _steps.Count(step => step!["kind"]?.GetValue<string>() != AudioKind || step["existingId"] is null);
+            var pending = _steps
+                .Where(step => step!["kind"]?.GetValue<string>() != AudioKind || step["existingId"] is null)
+                .Select(step => new MigrationImportStep(step!["key"]!.GetValue<string>(), step["kind"]!.GetValue<string>(), step["name"]?.GetValue<string>() ?? string.Empty))
+                .ToList();
             return new MigrationImportPlan
             {
                 TargetTenantId = _target.TenantId,
@@ -575,7 +583,7 @@ public static class MigrationImport
                     .ToList(),
                 TargetState = JsonSerializer.Serialize(_target, ReadOptions) + "|" + JsonSerializer.Serialize(_journal.Entries),
                 Steps = steps,
-                PendingSteps = pending
+                Pending = pending
             };
         }
 
@@ -1672,13 +1680,14 @@ public static class MigrationImport
                     $pdSeen[$pdKey] = $true
                     $pdNew++
                     if ($pdWanted -contains ([string]$pdFound.UserPrincipalName).ToLowerInvariant()) {
-                        # An account that serves nothing has no association: Teams answers "not found".
+                        # An account that serves nothing has no association, and Teams answers with an error whose
+                        # text is not known. Any error counts as "serves nothing": the link step finds out later.
                         $pdServes = ''
                         try {
                             $pdLink = @(Get-CsOnlineApplicationInstanceAssociation -Identity $pdKey -ErrorAction Stop) | Where-Object { $_ -and $_.ConfigurationId } | Select-Object -First 1
                             if ($pdLink) { $pdServes = [string]$pdLink.ConfigurationId }
                         }
-                        catch { if ("$_" -notmatch 'not found|does not exist|NotFound') { throw } }
+                        catch { $pdServes = '' }
                         $pdAccounts += @([ordered]@{ upn = [string]$pdFound.UserPrincipalName; id = $pdKey; applicationId = [string]$pdFound.ApplicationId; configurationId = $pdServes })
                     }
                 }
@@ -1812,7 +1821,23 @@ public static class MigrationImport
             }
         }
 
+        # The run takes minutes, and the sign-in belongs to the process: another profile or a new sign-in
+        # can move it to another tenant meanwhile. Each step checks first; a change ends the run here.
+        $pdStillTarget = {
+            $pdGraphNow = ''
+            try { $pdGraphNow = [string](Get-MgContext -ErrorAction Stop).TenantId } catch { $pdGraphNow = '' }
+            $pdTeamsNow = ''
+            foreach ($pdTry in 1..3) {
+                try { $pdTeamsNow = [string](Get-CsTenant -ErrorAction Stop).TenantId; break } catch { Start-Sleep -Seconds 5 }
+            }
+            if ($pdGraphNow -ne $pdFenceExpected -or $pdTeamsNow -ne $pdFenceExpected) {
+                Write-Host "PDFENCE: The connection changed during the import (Teams '$pdTeamsNow', Graph '$pdGraphNow', planned $pdFenceExpected). The import stopped before the next step."
+                throw 'ERROR: The import stopped: the connection is no longer to the tenant it was planned for.'
+            }
+        }
+
         foreach ($pdStep in @($pdPlan.steps)) {
+            & $pdStillTarget
             $pdKey = [string]$pdStep.key
             $pdLocal = @{}
             $pdMissing = @(& $pdNeeds $pdStep | Where-Object { $_ -ne $pdKey -and -not $pdMap.ContainsKey($_) } | Select-Object -Unique)
@@ -1835,7 +1860,9 @@ public static class MigrationImport
                         }
                         $pdGroupId = $pdMap[$pdKey]
                         foreach ($pdMember in @(@($pdStep.members) | Where-Object { $_ })) {
-                            & $pdRetry { New-MgGroupMember -GroupId $pdGroupId -DirectoryObjectId ([string]$pdMember) -ErrorAction Stop }
+                            # Graph shows a new member to a read only after some time: a member that is there already is done.
+                            try { & $pdRetry { New-MgGroupMember -GroupId $pdGroupId -DirectoryObjectId ([string]$pdMember) -ErrorAction Stop } }
+                            catch { if ("$_" -notmatch 'already exist') { throw } }
                         }
                     }
                     'account' {
@@ -1868,7 +1895,8 @@ public static class MigrationImport
                         $pdConfiguration = & $pdEval $pdStep.configuration
                         $pdNow = $null
                         try { $pdNow = @(Get-CsOnlineApplicationInstanceAssociation -Identity $pdAccountId -ErrorAction Stop) | Where-Object { $_ -and $_.ConfigurationId } | Select-Object -First 1 }
-                        catch { if ("$_" -notmatch 'not found|does not exist|NotFound') { throw } }
+                        # Any error of the read counts as "no association": the association command decides.
+                        catch { $pdNow = $null }
                         if ($pdNow -and [string]$pdNow.ConfigurationId -ne [string]$pdConfiguration) { throw "The resource account already serves the object $($pdNow.ConfigurationId)." }
                         if (-not $pdNow) {
                             $pdLinkArgs = @{ Identities = @($pdAccountId); ConfigurationId = $pdConfiguration; ConfigurationType = [string]$pdStep.configurationType }

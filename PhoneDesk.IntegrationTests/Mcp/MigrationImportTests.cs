@@ -78,6 +78,8 @@ public sealed class MigrationImportTests : IDisposable
         Assert.True(comparison.GetProperty("canImport").GetBoolean(), comparison.ToString());
         Assert.Equal(1, comparison.GetProperty("reuse").GetInt32());
         Assert.Equal(0, comparison.GetProperty("blocked").GetInt32());
+        Assert.Equal(comparison.GetProperty("pendingSteps").GetInt32(), comparison.GetProperty("steps").GetArrayLength());
+        Assert.Contains(comparison.GetProperty("steps").EnumerateArray(), step => step.GetProperty("kind").GetString() == "link");
         var change = planned.GetProperty("change");
         Assert.Equal("planned", change.GetProperty("status").GetString());
         Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(tenant));
@@ -344,6 +346,55 @@ public sealed class MigrationImportTests : IDisposable
         Assert.Contains(outcome.Failed, item => item.Key.StartsWith("account:", StringComparison.Ordinal) && item.Message.Contains("mutually exclusive", StringComparison.Ordinal));
         // One wait for each new account, which Graph does not show at once; none for the license.
         Assert.Equal("30", (await target.ExecuteCommandAsync("$global:simSlept", Cancellation)).Trim());
+    }
+
+    [Fact]
+    public async Task Import_WaitsForAUsageLocationTheLicenseServiceDoesNotSeeYet()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simUsageLag = $true", Cancellation);
+
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
+    public async Task Import_FinishesAfterALicenseFailure_WhenGraphDoesNotShowTheNewMembersYet()
+    {
+        // The second run reads no members of the group the first run filled, so it adds them again:
+        // a member that is there already counts as done.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simLicenseError = 'License assignment failed because service plans are mutually exclusive.'", Cancellation);
+        Assert.False((await ApplyAsync(target, await CompareAsync(target, package))).Succeeded);
+        await target.ExecuteCommandAsync("$global:simLicenseError = ''; $global:simMemberReadLag = $true", Cancellation);
+
+        var second = await CompareAsync(target, package);
+        Assert.Contains(second.Pending, step => step.Key == "group:" + SimulatedMigrationSource.SupportGroup);
+        var outcome = await ApplyAsync(target, second);
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
+    public async Task Import_StopsBeforeTheNextStep_WhenTheConnectionMovesToAnotherTenantDuringTheRun()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        var plan = await CompareAsync(target, package);
+        await target.ExecuteCommandAsync("$global:simSwitchTenantAfterAttendant = $true", Cancellation);
+
+        var error = await Assert.ThrowsAsync<System.Management.Automation.RuntimeException>(
+            () => target.ExecuteCommandAsync(MigrationImport.GetApplyCommand(plan), Cancellation));
+
+        Assert.Contains("no longer to the tenant it was planned for", error.Message);
+        var state = await SimulatedMigrationTarget.SummaryAsync(target);
+        Assert.Single(state.Split('\n'), line => line.StartsWith("SIM attendant ", StringComparison.Ordinal));
+        Assert.DoesNotContain("SIM link ", state);
     }
 
     [Theory]

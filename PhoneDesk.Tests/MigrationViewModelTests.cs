@@ -95,7 +95,7 @@ namespace PhoneDesk.Tests
 
             _harness.DialogService.Verify(dialog => dialog.ShowConfirmationAsync(
                 It.Is<string>(title => title.Contains("Migration import", StringComparison.Ordinal)),
-                It.Is<string>(message => message.StartsWith("12 objects are created and 1 existing ones are used.", StringComparison.Ordinal))), Times.Once);
+                It.Is<string>(message => System.Text.RegularExpressions.Regex.IsMatch(message, @"^\d+ steps run\. They create 12 objects and add members, licenses, settings and associations, also to the 1 objects that exist\."))), Times.Once);
             Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(target));
             Assert.True(page.CanCreate);
         }

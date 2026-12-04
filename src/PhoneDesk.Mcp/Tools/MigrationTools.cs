@@ -133,7 +133,8 @@ internal sealed class MigrationTools
                 Label(plan.TargetName, plan.TargetTenantId),
                 MigrationImport.GetApplyCommand(plan),
                 $"Import the phone system of {Label(plan.SourceName, plan.SourceTenantId)} into {Label(plan.TargetName, plan.TargetTenantId)}: " +
-                $"create {plan.Count(MigrationImportAction.Create)} object(s), use {plan.Count(MigrationImportAction.Reuse)} that exist.")
+                $"{plan.PendingSteps} step(s): create {plan.Count(MigrationImportAction.Create)} object(s); the other steps add members, licenses, usage locations, settings and associations, also to objects that exist " +
+                $"({plan.Count(MigrationImportAction.Reuse)} are used).")
             {
                 ApprovedState = plan.TargetState,
                 IsSuccess = result => MigrationImport.ParseOutcome(OutputOf(result)).Succeeded,
@@ -243,6 +244,8 @@ internal sealed class MigrationTools
         reuse = plan.Count(MigrationImportAction.Reuse),
         blocked = plan.Count(MigrationImportAction.Blocked),
         pendingSteps = plan.PendingSteps,
+        // What the run changes, also on objects that exist: show it to the user before the run.
+        steps = plan.Pending.Select(step => new { key = step.Key, kind = step.Kind, name = step.Name }),
         items = plan.Items.Select(item => new
         {
             key = item.Key,
@@ -256,7 +259,7 @@ internal sealed class MigrationTools
         points = plan.Points.Where(point => !point.Blocking).Select(Point),
         packagePoints = plan.PackagePoints.Select(point => new { code = point.Code, objectType = point.ObjectType, objectName = point.ObjectName, detail = point.Detail, message = point.Message }),
         next = plan.CanApply
-            ? "Show the plan to the user. Call import_migration_package again with the same arguments and the planId to run it."
+            ? "Show the plan to the user, with the steps that change objects that exist. Call import_migration_package again with the same arguments and the planId to run it."
             : plan.Blockers.Any()
                 ? "The import cannot run. Fix the blockers: ask the user for a name prefix for taken names, or a domain map for sign-in names."
                 : "The target already has every object of the package. Nothing is left to do."

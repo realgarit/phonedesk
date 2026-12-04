@@ -482,9 +482,10 @@ namespace PhoneDesk.ViewModels
                     WithTenant(context),
                     GetText(
                         UiTextKey.MigrationImportConfirm,
-                        "{create} objects are created and {reuse} existing ones are used. Users are not created and phone numbers are not copied. Continue?",
+                        "{steps} steps run. They create {create} objects and add members, licenses, settings and associations, also to the {reuse} objects that exist. Users are not created and phone numbers are not copied. Continue?",
                         new Dictionary<string, object?>
                         {
+                            ["steps"] = plan.PendingSteps,
                             ["create"] = plan.Count(MigrationImportAction.Create),
                             ["reuse"] = plan.Count(MigrationImportAction.Reuse)
                         })))

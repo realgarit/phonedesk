@@ -304,8 +304,11 @@ optional values:
 What the import does:
 
 - It refuses a target that is the source tenant, and Teams and Graph connected to different
-  tenants. The script itself stops before the first change when the connection moved to another
-  tenant after the plan.
+  tenants. The script checks the tenant of both connections before every step and stops when the
+  connection moved to another tenant after the plan or during the run.
+- The comparison lists every step the run takes (`steps`): new objects, and members, licenses,
+  usage locations, queue exits and associations that are added, also to objects that exist. Show
+  them to the user before the run.
 - Users are never created. A user is found by the mapped sign-in name; a user that is not there is
   left out (an agent, a transfer target, an authorized user) and named as an open point.
 - A group with the same name is used as it is; otherwise it is created with the members found.
@@ -321,8 +324,9 @@ What the import does:
   is missing hangs up. Auto attendants that send calls to each other are created one after the
   other, and the call that closes the circle is left out with a point.
 - The description of a call queue is not created again: `New-CsCallQueue` has no such setting.
-- New resource accounts take a while to be visible: a step that fails with "does not exist" or
-  "not found" is tried again for up to two minutes. Any other error fails the step at once.
+- New resource accounts take a while to be visible: a step that fails with "does not exist", "not found"
+  or "invalid usage location" is tried again for up to two minutes. Any other error fails the step
+  at once. A group member that is there already counts as added.
 
 The import keeps `import-<target tenant>.json` in the package folder with the IDs of what it
 created and the call queue exits it set. When a run stops part of the way, call the tool again:

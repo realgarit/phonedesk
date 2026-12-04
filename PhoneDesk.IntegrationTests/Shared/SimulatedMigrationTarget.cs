@@ -123,7 +123,10 @@ public static class SimulatedMigrationTarget
     /// that make a command fail: <c>$global:simFailAttendant</c> (the name of an auto attendant),
     /// <c>$global:simFailLink</c> (the next association fails once), <c>$global:simFailMember</c>
     /// (the ID of a user whose next addition to a group fails once) and <c>$global:simLicenseError</c>
-    /// (every license assignment fails with this text). A <see cref="CancellationTokenSource"/> in
+    /// (every license assignment fails with this text), <c>$global:simUsageLag</c> (the first license
+    /// assignment of each account fails for its usage location), <c>$global:simMemberReadLag</c> (group
+    /// members are not read back) and <c>$global:simSwitchTenantAfterAttendant</c> (both connections move
+    /// to another tenant after the first auto attendant). A <see cref="CancellationTokenSource"/> in
     /// <c>Process["Cancel"]</c> is cancelled when the first auto attendant is created.
     /// </summary>
     public static string Tenant { get; } = """
@@ -155,6 +158,10 @@ public static class SimulatedMigrationTarget
         $global:simFailLink = $false
         $global:simFailMember = ''
         $global:simLicenseError = ''
+        $global:simMemberReadLag = $false
+        $global:simUsageLag = $false
+        $global:simUsageSeen = @{}
+        $global:simSwitchTenantAfterAttendant = $false
 
         function global:Get-CsTenant { [CmdletBinding()] param()
             [pscustomobject]@{ TenantId = $global:simTargetTenant; DisplayName = 'Fabrikam AG'; VerifiedDomains = @([pscustomobject]@{ Name = 'fabrikam.onmicrosoft.com' }, [pscustomobject]@{ Name = 'fabrikam.com' }) }
@@ -176,6 +183,8 @@ public static class SimulatedMigrationTarget
         function global:Get-MgGroupMember { [CmdletBinding()] param([string]$GroupId, [switch]$All)
             $pdGroup = $global:simGroups | Where-Object { $_.Id -eq $GroupId } | Select-Object -First 1
             if (-not $pdGroup) { throw "Resource '$GroupId' does not exist or one of its queried reference-property objects are not present." }
+            # Graph shows a new member to a read only after some time.
+            if ($global:simMemberReadLag) { return @() }
             @($pdGroup.Members | ForEach-Object { [pscustomobject]@{ Id = $_ } })
         }
         function global:Get-CsOnlineApplicationInstance { [CmdletBinding()] param([string]$Identity, [int]$ResultSize, [int]$Skip)
@@ -222,6 +231,8 @@ public static class SimulatedMigrationTarget
         function global:Set-MgUserLicense { [CmdletBinding()] param([string]$UserId, [hashtable[]]$AddLicenses, [string[]]$RemoveLicenses)
             & $global:simLate $UserId
             if ($global:simLicenseError) { throw $global:simLicenseError }
+            # A usage location that was just set is not seen at once by the license service.
+            if ($global:simUsageLag -and -not $global:simUsageSeen.ContainsKey($UserId)) { $global:simUsageSeen[$UserId] = $true; throw "License assignment cannot be done for user with invalid usage location." }
             $global:simAccountLicenses[$UserId] = @($AddLicenses | ForEach-Object { [string]([guid]$_.SkuId) })
             [pscustomobject]@{ Id = $UserId }
         }
@@ -327,13 +338,16 @@ public static class SimulatedMigrationTarget
             if ($AuthorizedUsers) { $pdParts += 'authorized=' + (Get-SimName $AuthorizedUsers) }
             $global:simAttendants += @([pscustomobject]@{ Identity = $pdId; Name = $Name; Detail = ($pdParts -join ' | ') })
             $global:simNames[$pdId] = $Name
+            # Another profile signs in to another tenant while the import runs.
+            if ($global:simSwitchTenantAfterAttendant) { $global:simTargetTenant = '0b000000-0000-4000-8000-000000000002'; $global:simGraphTargetTenant = '0b000000-0000-4000-8000-000000000002' }
             [pscustomobject]@{ Identity = $pdId; Name = $Name }
         }
-        # An account that serves nothing has no association, and Teams reports an error.
+        # An account that serves nothing has no association, and Teams reports an error whose text is
+        # not known: the stand-in uses a text the import cannot recognise.
         function global:Get-CsOnlineApplicationInstanceAssociation { [CmdletBinding()] param([string]$Identity)
             $pdLink = $global:simLinks | Where-Object { $_.Id -eq $Identity } | Select-Object -First 1
             if ($pdLink) { return $pdLink }
-            Write-Error "Application instance association for $Identity not found."
+            Write-Error "Correlation id for this request : 00000000-0000-0000-0000-000000000000. The request could not be completed (code 7)."
         }
         function global:New-CsOnlineApplicationInstanceAssociation { [CmdletBinding()] param([string[]]$Identities, [string]$ConfigurationId, [ValidateSet('AutoAttendant', 'CallQueue')][string]$ConfigurationType, [int16]$CallPriority)
             if ($global:simFailLink) { $global:simFailLink = $false; throw 'Simulated failure of the association.' }

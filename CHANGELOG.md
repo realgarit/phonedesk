@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.43.0](https://github.com/realgarit/phonedesk/compare/v3.42.0...v3.43.0) (2026-12-04)
+
+
+### Features
+
+* export a tenant as a migration package ([5fee66b](https://github.com/realgarit/phonedesk/commit/5fee66bf31493a3ed34c0bc86ef069ecedf7cb40))
+* export a tenant as a migration package ([50bec79](https://github.com/realgarit/phonedesk/commit/50bec79fa06aeb3b574891e0711080b5292d53e2))
+* read-only mode for the source tenant of a migration ([569b7a5](https://github.com/realgarit/phonedesk/commit/569b7a5737183000a24fea23e55ef084f19809b9))
+* read-only mode for the source tenant of a migration ([c40aca5](https://github.com/realgarit/phonedesk/commit/c40aca5d716a945e485ec988a01a035ca7d3d199))
+
+
+### Bug Fixes
+
+* a profile uses only the sign-ins it made itself ([7a3ea3f](https://github.com/realgarit/phonedesk/commit/7a3ea3f1eb511de2344a1d0bb903da386ea2ecb7))
+* a profile uses only the sign-ins it made itself ([46972fe](https://github.com/realgarit/phonedesk/commit/46972fe7a6629b40fa49d175fddd6815bbb3d6e1))
+* read a migration package from the full path of its folder ([bfffe1b](https://github.com/realgarit/phonedesk/commit/bfffe1bfcc7c473af736dd81473f0ba075cfa7d2))
+
 ## [3.42.0](https://github.com/realgarit/phonedesk/compare/v3.41.3...v3.42.0) (2026-12-04)
 
 

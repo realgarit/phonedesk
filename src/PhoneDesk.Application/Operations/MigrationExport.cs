@@ -660,19 +660,21 @@ public static class MigrationExport
                 }
             }
 
-            # Teams returns at most 100 auto attendants for one call. A page that brings nothing new ends the read.
+            # Teams returns at most 100 auto attendants for one call.
             $pdAttendants = @()
             $pdSeen = @{}
             $pdSkip = 0
             do {
-                $pdPage = @(Get-CsAutoAttendant -First 100 -Skip $pdSkip -ErrorAction Stop | Where-Object { $_ })
+                $pdPage = @(Get-CsAutoAttendant -First 100 -Skip $pdSkip -ErrorAction Stop | Where-Object { $_ -and $_.Identity })
                 $pdNew = 0
                 foreach ($pdFound in $pdPage) {
                     $pdKey = [string]$pdFound.Identity
                     if (-not $pdSeen.ContainsKey($pdKey)) { $pdSeen[$pdKey] = $true; $pdAttendants += @($pdFound); $pdNew++ }
                 }
+                # A cmdlet that ignores -Skip returns the same page again: the list cannot be read completely.
+                if ($pdPage.Count -eq 100 -and $pdNew -eq 0) { throw 'Teams returned the same page of results again. The list cannot be read completely.' }
                 $pdSkip += 100
-            } while ($pdPage.Count -eq 100 -and $pdNew -gt 0)
+            } while ($pdPage.Count -eq 100)
 
             foreach ($pdAa in $pdAttendants) {
                 $pdFlows = @()
@@ -755,18 +757,20 @@ public static class MigrationExport
             $pdSeen = @{}
             $pdSkip = 0
             do {
-                $pdPage = @(Get-CsCallQueue -First 100 -Skip $pdSkip -WarningAction SilentlyContinue -ErrorAction Stop | Where-Object { $_ })
+                $pdPage = @(Get-CsCallQueue -First 100 -Skip $pdSkip -ErrorAction Stop | Where-Object { $_ -and $_.Identity })
                 $pdNew = 0
                 foreach ($pdFound in $pdPage) {
                     $pdKey = [string]$pdFound.Identity
                     if (-not $pdSeen.ContainsKey($pdKey)) { $pdSeen[$pdKey] = $true; $pdQueueIds += @($pdKey); $pdNew++ }
                 }
+                # A cmdlet that ignores -Skip returns the same page again: the list cannot be read completely.
+                if ($pdPage.Count -eq 100 -and $pdNew -eq 0) { throw 'Teams returned the same page of results again. The list cannot be read completely.' }
                 $pdSkip += 100
-            } while ($pdPage.Count -eq 100 -and $pdNew -gt 0)
+            } while ($pdPage.Count -eq 100)
 
             foreach ($pdQueueId in $pdQueueIds) {
                 # One call queue by its ID carries every setting; a list can leave content out.
-                $pdQ = Get-CsCallQueue -Identity $pdQueueId -WarningAction SilentlyContinue -ErrorAction Stop
+                $pdQ = Get-CsCallQueue -Identity $pdQueueId -ErrorAction Stop
                 if (-not $pdQ) { throw "The call queue $pdQueueId could not be read." }
                 $pdItems += @([ordered]@{
                     id = [string]$pdQ.Identity
@@ -873,33 +877,29 @@ public static class MigrationExport
             $pdSeen = @{}
             $pdSkip = 0
             do {
-                $pdPage = @(Get-CsOnlineApplicationInstance -ResultSize 100 -Skip $pdSkip -ErrorAction Stop | Where-Object { $_ })
+                $pdPage = @(Get-CsOnlineApplicationInstance -ResultSize 100 -Skip $pdSkip -ErrorAction Stop | Where-Object { $_ -and $_.ObjectId })
                 $pdNew = 0
                 foreach ($pdFound in $pdPage) {
                     $pdKey = [string]$pdFound.ObjectId
                     if (-not $pdSeen.ContainsKey($pdKey)) { $pdSeen[$pdKey] = $true; $pdAccounts += @($pdFound); $pdNew++ }
                 }
+                # A cmdlet that ignores -Skip returns the same page again: the list cannot be read completely.
+                if ($pdPage.Count -eq 100 -and $pdNew -eq 0) { throw 'Teams returned the same page of results again. The list cannot be read completely.' }
                 $pdSkip += 100
-            } while ($pdPage.Count -eq 100 -and $pdNew -gt 0)
+            } while ($pdPage.Count -eq 100)
 
             foreach ($pdAccount in $pdAccounts) {
                 $pdAccountId = [string]$pdAccount.ObjectId
                 $pdPriority = $null
                 if ($pdAssociated -contains $pdAccountId) {
-                    try {
-                        $pdLink = Get-CsOnlineApplicationInstanceAssociation -Identity $pdAccountId -ErrorAction Stop
-                        if ($pdLink) { $pdPriority = [int]$pdLink.CallPriority }
-                    }
-                    catch { $pdPriority = $null }
+                    $pdLink = Get-CsOnlineApplicationInstanceAssociation -Identity $pdAccountId -ErrorAction Stop
+                    if ($pdLink) { $pdPriority = [int]$pdLink.CallPriority }
                 }
                 $pdNumber = ([string]$pdAccount.PhoneNumber) -replace '^tel:', ''
                 $pdNumberType = ''
                 if ($pdNumber) {
-                    try {
-                        $pdAssignment = @(Get-CsPhoneNumberAssignment -AssignedPstnTargetId $pdAccountId -ErrorAction Stop) | Where-Object { $_ } | Select-Object -First 1
-                        if ($pdAssignment) { $pdNumberType = [string]$pdAssignment.NumberType }
-                    }
-                    catch { $pdNumberType = '' }
+                    $pdAssignment = @(Get-CsPhoneNumberAssignment -AssignedPstnTargetId $pdAccountId -ErrorAction Stop) | Where-Object { $_ } | Select-Object -First 1
+                    if ($pdAssignment) { $pdNumberType = [string]$pdAssignment.NumberType }
                 }
                 $pdItems += @([ordered]@{
                     id = $pdAccountId
@@ -919,7 +919,7 @@ public static class MigrationExport
             $pdContext = Get-MgContext -ErrorAction Stop
             $pdTenantId = if ($pdContext) { [string]$pdContext.TenantId } else { '' }
             if (-not $pdTenantId) { throw 'The tenant of the Microsoft Graph connection could not be read.' }
-            # An object that no longer exists is named in the package; every other failure is kept with its text.
+            # An object that no longer exists is named in the package; every other failure (throttling, no permission) stops the read.
             $pdGone = 'does not exist|ResourceNotFound'
 
             $pdUserRows = @()
@@ -937,10 +937,11 @@ public static class MigrationExport
                     })
                 }
                 catch {
+                    if ("$_" -notmatch $pdGone) { throw }
                     $pdUserRows += @([ordered]@{
                         id = [string]$pdUserId
                         found = $false
-                        error = if ("$_" -match $pdGone) { '' } else { "$_" }
+                        error = ''
                         userPrincipalName = ''
                         displayName = ''
                         mail = ''
@@ -957,7 +958,7 @@ public static class MigrationExport
                     $pdGroup = Get-MgGroup -GroupId ([string]$pdGroupId) -Property 'Id,DisplayName,Mail,MailNickname,Description,Visibility,GroupTypes,MailEnabled,SecurityEnabled' -ErrorAction Stop
                 }
                 catch {
-                    $pdGroupError = if ("$_" -match $pdGone) { '' } else { "$_" }
+                    if ("$_" -notmatch $pdGone) { throw }
                 }
                 $pdMembers = @()
                 $pdMembersError = ''
@@ -1013,10 +1014,11 @@ public static class MigrationExport
                     })
                 }
                 catch {
+                    if ("$_" -notmatch $pdGone) { throw }
                     $pdAccountRows += @([ordered]@{
                         id = [string]$pdAccountId
                         found = $false
-                        error = if ("$_" -match $pdGone) { '' } else { "$_" }
+                        error = ''
                         usageLocation = ''
                         skuIds = @()
                     })

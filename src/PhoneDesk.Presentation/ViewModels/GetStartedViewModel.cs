@@ -503,18 +503,9 @@ namespace PhoneDesk.ViewModels
                         "Connected to Microsoft Teams successfully",
                         LogLevel.Success);
 
-                    foreach (var line in (result.Value ?? string.Empty).Split('\n'))
-                    {
-                        if (line.Contains("Connected to tenant:"))
-                        {
-                            var parts = line.Split(':')[1].Trim().Split('(');
-                            if (parts.Length >= 2)
-                            {
-                                tenantName = parts[0].Trim();
-                                tenantId = parts[1].Trim(')').Trim();
-                            }
-                        }
-                    }
+                    var tenant = PhoneDesk.Operations.TenantOutputParser.ParseConnectedTenant(result.Value);
+                    tenantName = tenant?.Name;
+                    tenantId = tenant?.Id;
                 }
                 else
                 {

@@ -178,6 +178,8 @@ public sealed class McpHolidayCallHandlingTests
     [Theory]
     [InlineData("Feiertage 2026", "Feiertage 2026", "Feiertage 2027", "Feiertage 2027")]
     [InlineData("Feiertage 2026 Menu", "Feiertage 2026", "Feiertage 2027", "Feiertage 2027 Menu")]
+    // The old year twice: the schedule name follows, the date in the name stays, also on a second run.
+    [InlineData("Feiertage 2026 - 25.12.2026", "Feiertage 2026", "Feiertage 2027", "Feiertage 2027 - 25.12.2026")]
     // The schedule name is not in the name, but the year is.
     [InlineData("Weihnachten 2026", "hd-contoso-2026", "hd-contoso-2027", "Weihnachten 2027")]
     [InlineData("Menu 12026", "Plan 2026", "Plan 2027", "Menu 12026")]

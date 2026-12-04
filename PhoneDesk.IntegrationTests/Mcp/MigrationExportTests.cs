@@ -180,6 +180,12 @@ public sealed class MigrationExportTests
     [InlineData("function global:Get-CsCallQueue { param($Identity, $First, $Skip) if ($Identity) { throw 'Access denied.' }; [pscustomobject]@{ Identity = 'c1000000-0000-4000-8000-000000000001'; Name = 'Support CQ' } }", "Access denied.")]
     [InlineData("function global:Get-CsOnlineApplicationInstance { Write-Warning 'Only the first 100 results are shown.' }", "Only the first 100 results are shown.")]
     [InlineData("function global:Get-MgContext { $null }", "Microsoft Graph connection could not be read")]
+    // Only an object that no longer exists is left out with an open point; a throttled or refused lookup stops the export.
+    [InlineData("function global:Get-MgUser { param($UserId, $Property) throw 'Too many requests.' }", "Too many requests.")]
+    [InlineData("function global:Get-MgGroup { param($GroupId, $Property) throw 'Insufficient privileges.' }", "Insufficient privileges.")]
+    [InlineData("function global:Get-CsCallQueue { param($Identity, $First, $Skip) Write-Warning 'The agents could not be read completely.'; [pscustomobject]@{ Identity = 'c1000000-0000-4000-8000-000000000001'; Name = 'Support CQ' } }", "The agents could not be read completely.")]
+    [InlineData("function global:Get-CsOnlineApplicationInstanceAssociation { param($Identity) throw 'The association could not be read.' }", "The association could not be read.")]
+    [InlineData("function global:Get-CsPhoneNumberAssignment { param($AssignedPstnTargetId) throw 'The number could not be read.' }", "The number could not be read.")]
     public async Task Export_StopsWithoutAPackage_WhenAReadFailsOrWarns(string fault, string expected)
     {
         using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationSource.Tenant + "\n" + fault);
@@ -208,7 +214,7 @@ public sealed class MigrationExportTests
     }
 
     [Fact]
-    public void ReadScripts_EndWhenTeamsReturnsTheSamePageAgain()
+    public void ReadScripts_Fail_WhenTeamsReturnsTheSamePageAgain()
     {
         // A cmdlet that ignores -Skip returns the same hundred objects for every page.
         const string sameHundred = """
@@ -222,10 +228,30 @@ public sealed class MigrationExportTests
 
         var output = McpHolidayCallHandlingTests.RunPowerShell(sameHundred, MigrationExport.GetReadAutoAttendantsCommand(), "Write-Host \"calls=$global:pdCalls\"");
 
-        Assert.Contains("SUCCESS: Auto attendants read", output);
+        // A list that cannot be read completely is no list: no package holds the first hundred only.
+        Assert.Contains("The list cannot be read completely", output);
+        Assert.DoesNotContain("SUCCESS: Auto attendants read", output);
+        Assert.DoesNotContain(MigrationExport.JsonMarker, output);
         Assert.Contains("calls=2", output);
+    }
+
+    [Fact]
+    public void ReadScripts_KeepOnlyObjects_WhenTheModuleWritesTextIntoThePipeline()
+    {
+        const string textBesideTheObject = """
+            function Get-CsTenant { [pscustomobject]@{ TenantId = '0a000000-0000-4000-8000-000000000001'; DisplayName = 'Contoso AG'; VerifiedDomains = @() } }
+            function Get-CsAutoAttendant { [CmdletBinding()] param($First, $Skip)
+                'Correlation id for this request : 5f0c0000-0000-4000-8000-000000000001'
+                [pscustomobject]@{ Identity = 'aa-1'; Name = 'Main AA'; DefaultCallFlow = $null; CallFlows = @() }
+            }
+            """;
+
+        var output = McpHolidayCallHandlingTests.RunPowerShell(textBesideTheObject, MigrationExport.GetReadAutoAttendantsCommand());
+
+        Assert.Contains("SUCCESS: Auto attendants read", output);
         var json = output.Split('\n').Single(line => line.StartsWith(MigrationExport.JsonMarker, StringComparison.Ordinal))[MigrationExport.JsonMarker.Length..];
-        Assert.Equal(100, JsonDocument.Parse(json).RootElement.GetProperty("items").GetArrayLength());
+        var item = Assert.Single(JsonDocument.Parse(json).RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal("aa-1", item.GetProperty("id").GetString());
     }
 
     [Fact]

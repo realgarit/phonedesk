@@ -20,8 +20,8 @@ public static class HolidayNames
     /// place that is part of the new schedule name already stays ("Feiertage" inside
     /// "Feiertage 2027"). When the name does not hold the old schedule name, the numbers that
     /// differ between the two schedule names (the years) are replaced, all in one pass.
-    /// The result of a run is never changed by a second run: a name that holds no number that only
-    /// the old schedule name has is left as it is.
+    /// The result of a run is never changed by a second run: a name that holds the new schedule name,
+    /// or no number that only the old schedule name has, is left as it is.
     /// </summary>
     public static string Follow(string? current, string? oldScheduleName, string? newScheduleName)
     {
@@ -33,7 +33,15 @@ public static class HolidayNames
             return name;
         }
 
-        return ReplaceScheduleName(name, from, to) ?? ReplaceNumbers(name, from, to);
+        var replaced = ReplaceScheduleName(name, from, to);
+        if (replaced is not null)
+        {
+            return replaced;
+        }
+
+        // "Feiertage 2027 - 25.12.2026" is what a first run made of "Feiertage 2026 - 25.12.2026":
+        // a name that holds the new schedule name as whole words is left, or a second run would change its date.
+        return Places(name, to, wholeWords: true).Count > 0 ? name : ReplaceNumbers(name, from, to);
     }
 
     /// <summary>Null when the name does not hold the old schedule name as whole words.</summary>

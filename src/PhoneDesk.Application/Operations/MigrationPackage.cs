@@ -349,7 +349,7 @@ public sealed class MigrationResourceAccount
     /// <summary>The number of the account in the source tenant. A number is never copied to another tenant.</summary>
     public string PhoneNumber { get; init; } = string.Empty;
 
-    /// <summary>DirectRouting, CallingPlan or OperatorConnect; empty when the account has no number or the type could not be read.</summary>
+    /// <summary>DirectRouting, CallingPlan or OperatorConnect; empty when the account has no number.</summary>
     public string PhoneNumberType { get; init; } = string.Empty;
 
     /// <summary>The priority of the calls that arrive through this account, when it serves an object.</summary>
@@ -415,7 +415,7 @@ public sealed class MigrationGroup
 {
     public string Id { get; init; } = string.Empty;
 
-    /// <summary>False when the group could not be read. <see cref="Error"/> then says why; an empty error means it does not exist.</summary>
+    /// <summary>False when the group does not exist. Every other failure of the read stops the export.</summary>
     public bool Found { get; init; }
 
     public string Error { get; init; } = string.Empty;
@@ -449,7 +449,7 @@ public sealed class MigrationUser
 {
     public string Id { get; init; } = string.Empty;
 
-    /// <summary>False when the user could not be read. <see cref="Error"/> then says why; an empty error means the user does not exist.</summary>
+    /// <summary>False when the user does not exist. Every other failure of the read stops the export.</summary>
     public bool Found { get; init; }
 
     public string Error { get; init; } = string.Empty;
@@ -535,10 +535,10 @@ public static class MigrationPackage
     /// <summary>A call is sent to a phone number outside Teams. Check that the number is still right for the target tenant.</summary>
     public const string ExternalNumber = "externalNumber";
 
-    /// <summary>A user the phone system names does not exist or could not be read.</summary>
+    /// <summary>A user the phone system names does not exist.</summary>
     public const string UserNotFound = "userNotFound";
 
-    /// <summary>A group the phone system names does not exist or could not be read.</summary>
+    /// <summary>A group the phone system names does not exist.</summary>
     public const string GroupNotFound = "groupNotFound";
 
     /// <summary>The members of a group could not be read.</summary>
@@ -996,8 +996,8 @@ public static class MigrationPackage
         {
             PhoneNumberNotCopied => $"{what} has the number {point.Detail}. A number is not copied: assign a number in the target tenant.",
             ExternalNumber => $"{what} sends calls to the phone number {point.Detail}. Check that the number is right for the target tenant.",
-            UserNotFound => $"{what} names the user {point.Detail}, who does not exist or could not be read. The user is left out.",
-            GroupNotFound => $"{what} names the group {point.Detail}, which does not exist or could not be read. The group is left out.",
+            UserNotFound => $"{what} names the user {point.Detail}, who does not exist. The user is left out.",
+            GroupNotFound => $"{what} names the group {point.Detail}, which does not exist. The group is left out.",
             GroupMembersNotRead => $"{what}: the members could not be read ({point.Detail}).",
             AudioNotDownloaded => $"{what} could not be downloaded ({point.Detail}). The objects that use it are created without this audio.",
             ChannelAgents => $"{what} takes its agents from a Teams channel ({point.Detail}). A voice-enabled channel is not created: set the agents in the target tenant.",

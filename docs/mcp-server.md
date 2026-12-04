@@ -257,7 +257,8 @@ folder of the server:
   is missing or changed.
 
 The export stops and leaves no folder when a read fails or gives a warning that can mean missing
-data, when Microsoft Teams and Microsoft Graph are connected to different tenants, or when the
+data (a throttled or refused lookup of a user or group included, and a list that Teams returns
+the same page of again), when Microsoft Teams and Microsoft Graph are connected to different tenants, or when the
 tenant that was read is not the tenant of the session. A package is therefore complete, or it
 does not exist.
 
@@ -267,7 +268,7 @@ What a person must decide is in `openPoints`, in the tool result and in the pack
 | --- | --- |
 | `phoneNumberNotCopied` | A resource account has a phone number. A number is never copied. |
 | `externalNumber` | Calls go to an external phone number. Check it for the target tenant. |
-| `userNotFound`, `groupNotFound` | A user or group that an object names does not exist or could not be read. It is left out. |
+| `userNotFound`, `groupNotFound` | A user or group that an object names does not exist. It is left out. |
 | `groupMembersNotRead` | The members of a group could not be read. |
 | `audioNotDownloaded` | An audio file could not be downloaded. The objects that use it are created without it. |
 | `channelAgents` | A call queue takes its agents from a Teams channel. A voice-enabled channel is not created. |

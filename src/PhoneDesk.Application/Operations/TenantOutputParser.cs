@@ -85,21 +85,27 @@ public static class TenantOutputParser
         return null;
     }
 
-    /// <summary>Returns the tenant from the <c>Connected to tenant: Name (Id)</c> line of the Teams connect script.</summary>
+    /// <summary>
+    /// Returns the tenant from the <c>Connected to tenant: Name (Id)</c> line of the Teams connect script.
+    /// The ID is in the last brackets: a tenant name can hold brackets and colons of its own.
+    /// </summary>
     public static ConnectedTenant? ParseConnectedTenant(string? output)
     {
+        const string marker = "Connected to tenant:";
         ConnectedTenant? tenant = null;
         foreach (var line in (output ?? string.Empty).Split('\n'))
         {
-            if (!line.Contains("Connected to tenant:", StringComparison.Ordinal))
+            var start = line.IndexOf(marker, StringComparison.Ordinal);
+            if (start < 0)
             {
                 continue;
             }
 
-            var parts = line.Split(':')[1].Trim().Split('(');
-            if (parts.Length >= 2)
+            var text = line[(start + marker.Length)..].Trim();
+            var open = text.LastIndexOf('(');
+            if (open >= 0 && text.EndsWith(')'))
             {
-                tenant = new ConnectedTenant(parts[1].Trim(')').Trim(), parts[0].Trim());
+                tenant = new ConnectedTenant(text[(open + 1)..^1].Trim(), text[..open].Trim());
             }
         }
 

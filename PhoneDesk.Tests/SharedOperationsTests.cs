@@ -209,6 +209,10 @@ namespace PhoneDesk.Tests
             Assert.Equal(
                 new ConnectedTenant("tenant-1", "Contoso AG"),
                 TenantOutputParser.ParseConnectedTenant("SUCCESS: Connected to Microsoft Teams\nConnected to tenant: Contoso AG (tenant-1)\n"));
+            // A tenant name can hold brackets and colons: the ID is in the last brackets.
+            Assert.Equal(
+                new ConnectedTenant("0a000000-0000-4000-8000-000000000001", "Muster AG (Schweiz): Zentrale"),
+                TenantOutputParser.ParseConnectedTenant("Connected to tenant: Muster AG (Schweiz): Zentrale (0a000000-0000-4000-8000-000000000001)\r\n"));
             Assert.Contains("MicrosoftTeams", TenantOutputParser.FindMissingModules("Microsoft.Graph.Users module is available"));
         }
 

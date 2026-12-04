@@ -432,11 +432,19 @@ namespace PhoneDesk.ViewModels
                     return outcome;
                 }
 
-                var status = !outcome.Completed
+                var error = string.IsNullOrWhiteSpace(result.ErrorMessage)
+                    ? GetText(UiTextKey.MigrationImportNoOutput, "The script returned no output.")
+                    : result.ErrorMessage;
+                var status = !outcome.Completed && outcome.Created.Count == 0 && outcome.Done.Count == 0 && outcome.Failed.Count == 0
+                    ? GetText(
+                        UiTextKey.MigrationImportStoppedEarlyStatus,
+                        "The run stopped before its first step ended: {error} The check below shows the target as it is now.",
+                        new Dictionary<string, object?> { ["error"] = error })
+                    : !outcome.Completed
                     ? GetText(
                         UiTextKey.MigrationImportStoppedStatus,
                         "The run stopped before its end: {error} What it created is recorded. Create again to finish.",
-                        new Dictionary<string, object?> { ["error"] = result.ErrorMessage ?? string.Empty })
+                        new Dictionary<string, object?> { ["error"] = error })
                     : outcome.Succeeded
                         ? GetText(
                             UiTextKey.MigrationImportDoneStatus,
@@ -449,10 +457,25 @@ namespace PhoneDesk.ViewModels
                             {
                                 ["count"] = outcome.Failed.Count + outcome.Skipped.Count,
                                 ["error"] = outcome.Failed.Concat(outcome.Skipped).Select(problem => problem.Key + ": " + problem.Message).FirstOrDefault()
-                                            ?? result.ErrorMessage ?? string.Empty
+                                            ?? error
                             });
-                ShowPlan(await ReadPlanAsync());
-                StatusMessage = status;
+                try
+                {
+                    ShowPlan(await ReadPlanAsync());
+                    StatusMessage = status;
+                }
+                catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
+                {
+                    // The run happened: its result stays, with the reason the new check failed.
+                    _plan = null;
+                    CanCreate = false;
+                    StatusMessage = status + " " + GetText(
+                        UiTextKey.MigrationCompareFailedStatus,
+                        "The target could not be compared: {error}",
+                        new Dictionary<string, object?> { ["error"] = ex.Message });
+                    LogException(nameof(CreateAsync), ex);
+                }
+
                 return outcome;
             }
             catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
@@ -605,6 +628,7 @@ namespace PhoneDesk.ViewModels
                 MigrationImport.LicenseMissing => UiTextKey.MigrationPointLicenseMissing,
                 MigrationImport.AttendantCycle => UiTextKey.MigrationPointAttendantCycle,
                 MigrationImport.CallbackOff => UiTextKey.MigrationPointCallbackOff,
+                MigrationImport.CreatedEarlier => UiTextKey.MigrationPointCreatedEarlier,
                 MigrationImport.NameTaken => UiTextKey.MigrationPointNameTaken,
                 MigrationImport.AccountTaken => UiTextKey.MigrationPointAccountTaken,
                 MigrationImport.AccountInUse => UiTextKey.MigrationPointAccountInUse,

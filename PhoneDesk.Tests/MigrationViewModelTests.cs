@@ -136,6 +136,48 @@ namespace PhoneDesk.Tests
         }
 
         [Fact]
+        public async Task Import_DoesNotSayAnythingWasRecorded_WhenTheRunStoppedBeforeItsFirstStep()
+        {
+            var (page, target) = await ImportPageAsync();
+            using var _ = target;
+            page.DomainMap = SimulatedMigrationTarget.DomainMap;
+            await page.ChooseImportPackageCommand.ExecuteAsync(null);
+            // Between the confirmation and the run, Graph is once in another tenant: the fence stops the script.
+            _harness.DialogService.Setup(dialog => dialog.ShowConfirmationAsync(It.IsAny<string>(), It.IsAny<string>()))
+                .Returns(async () =>
+                {
+                    await target.ExecuteCommandAsync("$global:simGraphElsewhereOnce = $true", TestContext.Current.CancellationToken);
+                    return true;
+                });
+
+            await page.CreateCommand.ExecuteAsync(null);
+
+            Assert.StartsWith("The run stopped before its first step ended:", page.StatusMessage, StringComparison.Ordinal);
+            Assert.DoesNotContain("recorded", page.StatusMessage, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(target));
+            Assert.True(page.CanCreate);
+        }
+
+        [Fact]
+        public async Task Import_KeepsTheResultOfTheRun_WhenTheCheckAfterItFails()
+        {
+            var (page, target) = await ImportPageAsync();
+            using var _ = target;
+            page.DomainMap = SimulatedMigrationTarget.DomainMap;
+            await page.ChooseImportPackageCommand.ExecuteAsync(null);
+            // Both connections move to another tenant during the run: the run stops, and the check after it is refused.
+            await target.ExecuteCommandAsync("$global:simSwitchTenantAfterAttendant = $true", TestContext.Current.CancellationToken);
+
+            await page.CreateCommand.ExecuteAsync(null);
+
+            Assert.StartsWith("The run stopped before its end:", page.StatusMessage, StringComparison.Ordinal);
+            Assert.Contains("The target could not be compared:", page.StatusMessage, StringComparison.Ordinal);
+            Assert.False(page.CanCreate);
+            // What the run created before it stopped is in the journal.
+            Assert.NotEmpty(MigrationImportJournal.Read(page.ImportFolder, SimulatedMigrationTarget.TenantId).Entries);
+        }
+
+        [Fact]
         public async Task Import_ShowsTheBlockers_AndCreatesNothing_WithoutADomainMap()
         {
             var (page, target) = await ImportPageAsync();

@@ -45,6 +45,12 @@ internal sealed record ChangeRequest(string Operation, string Target, string Scr
     /// backup cannot be taken: the change then runs when this backup is complete, and not otherwise.
     /// </summary>
     public Func<CancellationToken, Task<ScopedBackupInfo>>? ScopedBackupAsync { get; init; }
+
+    /// <summary>
+    /// Runs after the plan was accepted and the backup was written, right before the script. When
+    /// it throws, nothing runs.
+    /// </summary>
+    public Action? BeforeRun { get; init; }
 }
 
 /// <summary>
@@ -135,6 +141,7 @@ internal sealed class ChangeGate
                 $" Fix the cause, or set {McpEnvironment.SkipBackupVariable}=1 to run changes without a backup.");
         }
 
+        request.BeforeRun?.Invoke();
         var outcome = await _runner.RunAsync(
             new TenantCommandRequest(request.Script, request.Operation)
             {

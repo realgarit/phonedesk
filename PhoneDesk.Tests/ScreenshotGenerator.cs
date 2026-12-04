@@ -159,9 +159,13 @@ namespace PhoneDesk.Tests
                 Domains = new() { "fabrikam.com", "fabrikam.onmicrosoft.com" },
                 Skus = new() { new MigrationTargetSku { SkuId = "sku", SkuPartNumber = MigrationImport.PhoneSystemSku, Enabled = 1, Consumed = 0 } },
                 Users = new() { new MigrationTargetUser { Upn = "anna.muster@fabrikam.com", Found = true, Id = "71000000-0000-4000-8000-000000000001" } },
-                Attendants = blocked ? new() { new MigrationTargetNamed { Name = "Contoso Hauptnummer", Ids = new() { "7b000000-0000-4000-8000-000000000001" } } } : new()
+                Attendants = blocked ? new() { new MigrationTargetNamed { Name = "Contoso Hauptnummer", Ids = new() { "7b000000-0000-4000-8000-000000000001" } } } : new(),
+                // An earlier run created the support queue, and it was renamed in Teams since.
+                Queues = blocked ? new() : new() { new MigrationTargetNamed { Name = "Contoso Support (alt)", Ids = new() { "7c000000-0000-4000-8000-000000000001" } } }
             };
-            return MigrationImport.Compare(document, SampleImportFolder, target, MigrationImportOptions.Parse(null, blocked ? null : "contoso.com=fabrikam.com"));
+            var journal = new MigrationImportJournal { TargetTenantId = target.TenantId };
+            journal.Entries["queue:" + support] = new MigrationImportJournalEntry("7c000000-0000-4000-8000-000000000001", "Contoso Support");
+            return MigrationImport.Compare(document, SampleImportFolder, target, MigrationImportOptions.Parse(null, blocked ? null : "contoso.com=fabrikam.com"), blocked ? null : journal);
         }
 
         private static readonly Shot[] Shots =

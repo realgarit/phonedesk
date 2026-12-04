@@ -439,9 +439,6 @@ public sealed class MigrationGroup
 
     /// <summary>The object IDs of the members. Each member that is a user is in <see cref="MigrationPackageDocument.Users"/>.</summary>
     public IReadOnlyList<string> MemberIds { get; init; } = Array.Empty<string>();
-
-    /// <summary>Set when the members could not be read.</summary>
-    public string MembersError { get; init; } = string.Empty;
 }
 
 /// <summary>A user the phone system names: an agent, a target of a call, an authorized user or a member of a group.</summary>
@@ -541,8 +538,6 @@ public static class MigrationPackage
     /// <summary>A group the phone system names does not exist.</summary>
     public const string GroupNotFound = "groupNotFound";
 
-    /// <summary>The members of a group could not be read.</summary>
-    public const string GroupMembersNotRead = "groupMembersNotRead";
 
     /// <summary>The content of an audio file could not be downloaded. The object is created without that audio.</summary>
     public const string AudioNotDownloaded = "audioNotDownloaded";
@@ -564,7 +559,7 @@ public static class MigrationPackage
 
     public static readonly IReadOnlyList<string> OpenPointCodes = new[]
     {
-        PhoneNumberNotCopied, ExternalNumber, UserNotFound, GroupNotFound, GroupMembersNotRead,
+        PhoneNumberNotCopied, ExternalNumber, UserNotFound, GroupNotFound,
         AudioNotDownloaded, ChannelAgents, SettingsNotMigrated, TargetNotInPackage, ResourceAccountUnused,
         ResourceAccountDetailsNotRead
     };
@@ -966,11 +961,6 @@ public static class MigrationPackage
             }
         }
 
-        foreach (var group in document.Groups.Where(group => group.Found && !string.IsNullOrWhiteSpace(group.MembersError)))
-        {
-            points.Add(new MigrationOpenPoint(GroupMembersNotRead, GroupType, group.Id, group.DisplayName, group.MembersError));
-        }
-
         foreach (var audio in document.AudioFiles.Where(audio => !audio.Downloaded))
         {
             points.Add(new MigrationOpenPoint(AudioNotDownloaded, AudioFileType, audio.Id, audio.FileName, audio.Error));
@@ -998,7 +988,6 @@ public static class MigrationPackage
             ExternalNumber => $"{what} sends calls to the phone number {point.Detail}. Check that the number is right for the target tenant.",
             UserNotFound => $"{what} names the user {point.Detail}, who does not exist. The user is left out.",
             GroupNotFound => $"{what} names the group {point.Detail}, which does not exist. The group is left out.",
-            GroupMembersNotRead => $"{what}: the members could not be read ({point.Detail}).",
             AudioNotDownloaded => $"{what} could not be downloaded ({point.Detail}). The objects that use it are created without this audio.",
             ChannelAgents => $"{what} takes its agents from a Teams channel ({point.Detail}). A voice-enabled channel is not created: set the agents in the target tenant.",
             SettingsNotMigrated => $"{what} has settings that are not created again: {point.Detail}.",

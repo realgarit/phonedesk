@@ -183,6 +183,7 @@ public sealed class MigrationExportTests
     // Only an object that no longer exists is left out with an open point; a throttled or refused lookup stops the export.
     [InlineData("function global:Get-MgUser { param($UserId, $Property) throw 'Too many requests.' }", "Too many requests.")]
     [InlineData("function global:Get-MgGroup { param($GroupId, $Property) throw 'Insufficient privileges.' }", "Insufficient privileges.")]
+    [InlineData("function global:Get-MgGroupMember { param($GroupId, [switch]$All) throw 'Request timed out.' }", "Request timed out.")]
     [InlineData("function global:Get-CsCallQueue { param($Identity, $First, $Skip) Write-Warning 'The agents could not be read completely.'; [pscustomobject]@{ Identity = 'c1000000-0000-4000-8000-000000000001'; Name = 'Support CQ' } }", "The agents could not be read completely.")]
     [InlineData("function global:Get-CsOnlineApplicationInstanceAssociation { param($Identity) throw 'The association could not be read.' }", "The association could not be read.")]
     [InlineData("function global:Get-CsPhoneNumberAssignment { param($AssignedPstnTargetId) throw 'The number could not be read.' }", "The number could not be read.")]
@@ -195,6 +196,9 @@ public sealed class MigrationExportTests
 
         Assert.Contains(expected, result.GetProperty("error").GetString());
         Assert.Empty(Packages(host));
+        var export = McpTestHost.Parse(host.Tool<SessionTools>().SessionStatus()).GetProperty("migrationExport");
+        Assert.Equal("failed", export.GetProperty("state").GetString());
+        Assert.Contains(expected, export.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -290,10 +294,16 @@ public sealed class MigrationExportTests
         using var host = new McpTestHost(powerShell: tenant).Connected();
         host.Get<ISessionManager>().UpdateTenantInfo(SimulatedMigrationSource.TenantId, "Contoso AG");
 
-        var result = McpTestHost.Parse(await host.Tool<MigrationTools>().ExportMigrationPackage(limit: 2, cancellationToken: Cancellation));
+        var result = McpTestHost.Parse(await host.Tool<MigrationTools>().ExportMigrationPackage(cancellationToken: Cancellation));
 
-        SimulatedMigrationSource.AssertExpectedPackage(result.GetProperty("folder").GetString()!);
-        Assert.Equal(2, result.GetProperty("openPoints").GetArrayLength());
-        Assert.True(result.GetProperty("openPointsTruncated").GetBoolean());
+        var folder = result.GetProperty("folder").GetString()!;
+        SimulatedMigrationSource.AssertExpectedPackage(folder);
+        Assert.Equal(10, result.GetProperty("openPoints").GetArrayLength());
+        Assert.False(result.GetProperty("openPointsTruncated").GetBoolean());
+
+        // A client that gave up waiting finds the package through session_status.
+        var export = McpTestHost.Parse(host.Tool<SessionTools>().SessionStatus()).GetProperty("migrationExport");
+        Assert.Equal("written", export.GetProperty("state").GetString());
+        Assert.Equal(folder, export.GetProperty("folder").GetString());
     }
 }

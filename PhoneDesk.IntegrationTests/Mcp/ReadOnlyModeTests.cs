@@ -30,16 +30,22 @@ public sealed class ReadOnlyModeTests
     }
 
     [Fact]
-    public void ReadOnlyServer_OffersTheReadingToolsAndTheSignInsAndNothingElse()
+    public void ReadOnlyServer_OffersTheTenantReadsTheExportAndTheSignInsAndNothingElse()
     {
         var all = McpToolCatalog.All();
-        var reading = all.Where(item => item.Tool.ReadOnly).Select(item => item.Tool.Name!).ToList();
+        // Every tool named for the read-only server exists and is marked as reading.
+        foreach (var name in McpToolCatalog.ReadOnlyServerTools)
+        {
+            Assert.True(all.Single(item => item.Tool.Name == name).Tool.ReadOnly, name);
+        }
 
         var offered = Offered(readOnly: true);
 
         Assert.Equal(
-            reading.Concat(new[] { "connect_graph", "connect_teams", "disconnect", "restart_sign_in" }).OrderBy(name => name, StringComparer.Ordinal),
+            McpToolCatalog.ReadOnlyServerTools.Concat(McpToolCatalog.SignInTools).OrderBy(name => name, StringComparer.Ordinal),
             offered);
+        Assert.Equal(28, offered.Count);
+        Assert.Contains("export_migration_package", offered);
         Assert.Contains("session_status", offered);
         Assert.Contains("list_call_queues", offered);
         Assert.Contains("holiday_call_handling", offered);
@@ -48,7 +54,9 @@ public sealed class ReadOnlyModeTests
                  {
                      "create_call_queue", "create_auto_attendant", "delete_call_queue", "edit_call_queue", "bulk_setup",
                      "guided_setup_run_step", "import_audio_file", "rename_holiday_schedule", "retire_holiday_schedules",
-                     "set_phone_number_assignment", "rollback_setup_run", "switch_profile", "configuration_update"
+                     "set_phone_number_assignment", "rollback_setup_run", "switch_profile", "configuration_update",
+                     // Reading tools of the server that changes: setup, configuration, profiles, holiday catalogs.
+                     "guided_setup_preview", "bulk_setup_template", "configuration_get", "list_profiles", "swiss_holidays", "created_objects"
                  })
         {
             Assert.DoesNotContain(changing, offered);

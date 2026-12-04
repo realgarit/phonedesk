@@ -660,8 +660,8 @@ namespace PhoneDesk.ViewModels
         {
             var start = new System.Diagnostics.ProcessStartInfo { FileName = file, UseShellExecute = false };
             start.ArgumentList.Add(argument);
-            // The new window must not take the mode from this process's environment by accident, and
-            // needs no variable from it: the argument alone says what it is.
+            // The new window inherits the environment of this process, which is not read-only: the
+            // argument alone makes it read-only.
             using var process = System.Diagnostics.Process.Start(start);
             return process is not null;
         }

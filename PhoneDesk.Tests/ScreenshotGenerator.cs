@@ -101,7 +101,6 @@ namespace PhoneDesk.Tests
                     Point(MigrationPackage.SettingsNotMigrated, MigrationPackage.CallQueueType, "Contoso Support", "ComplianceRecordingForCallQueueTemplateId, SharedCallQueueHistoryTemplateId"),
                     Point(MigrationPackage.TargetNotInPackage, MigrationPackage.AutoAttendantType, "Contoso Nachtschaltung", "c7000000-0000-4000-8000-000000000007"),
                     Point(MigrationPackage.ResourceAccountDetailsNotRead, MigrationPackage.ResourceAccountType, "racq-contoso-support@contoso.onmicrosoft.com", "Insufficient privileges to complete the operation"),
-                    Point(MigrationPackage.GroupMembersNotRead, MigrationPackage.GroupType, "Contoso Support Team", "Request timed out"),
                     Point(MigrationPackage.ResourceAccountUnused, MigrationPackage.ResourceAccountType, "racq-contoso-alt@contoso.onmicrosoft.com", string.Empty)
                 }
             };
@@ -1543,11 +1542,11 @@ namespace PhoneDesk.Tests
                 "The same-organization instruction must be visible above the setup and sign-in actions.");
         }
 
-        /// <summary>A read-only window shows its badge and its banner inside the window, and names the mode in its title.</summary>
+        /// <summary>A read-only window shows its badge inside the window, and names the mode in its title.</summary>
         private static void AssertReadOnlyWindowSaysSo(MainWindow window)
         {
             PumpRender();
-            foreach (var name in new[] { "ReadOnlyBadge", "ReadOnlyBanner" })
+            foreach (var name in new[] { "ReadOnlyBadge" })
             {
                 var control = window.GetVisualDescendants().OfType<Border>().Single(border => border.Name == name);
                 Assert.True(control.IsEffectivelyVisible, name + " must be visible in a read-only window.");

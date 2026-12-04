@@ -223,7 +223,7 @@ namespace PhoneDesk.ViewModels
             {
                 StatusMessage = GetText(
                     UiTextKey.ProfilesSwitchedOtherSignInStatus,
-                    "Now using '{name}'. Its configuration is loaded. Microsoft Teams and Microsoft Graph keep one sign-in for the whole application, and the sign-in in place was made for another profile ({tenant}). Nothing is sent to a tenant until you sign in for this profile on the Readiness Check page.",
+                    "Now using '{name}'. Its configuration is loaded. The sign-in in place is for another profile ({tenant}): sign in for this profile on the Readiness Check page. Nothing is sent to a tenant until then.",
                     new Dictionary<string, object?> { ["name"] = profile.Name, ["tenant"] = state.OtherTeamsTenant ?? state.OtherGraphAccount });
             }
             else if (state.TeamsConnected && state.GraphConnected)

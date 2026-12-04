@@ -8,30 +8,32 @@ namespace PhoneDesk.Mcp.Tools;
 [McpServerToolType]
 internal sealed class MigrationTools
 {
+    private const int OpenPointLimit = 100;
     private readonly TenantGateway _tenant;
     private readonly McpEnvironment _environment;
+    private readonly MigrationExportState _state;
 
-    public MigrationTools(TenantGateway tenant, McpEnvironment environment)
+    public MigrationTools(TenantGateway tenant, McpEnvironment environment, MigrationExportState state)
     {
         _tenant = tenant;
         _environment = environment;
+        _state = state;
     }
 
     [McpServerTool(Name = "export_migration_package", ReadOnly = true, Idempotent = false, OpenWorld = true)]
-    [Description("Reads the whole phone system of the connected tenant and writes it as a migration package: a new folder under 'migration' in the data folder of this server with migration-package.json (auto attendants with all call flows, menus and schedule links; call queues with all settings; resource accounts with usage location and licenses; schedules; the groups and users these objects name, with the members of each group) and the audio files (greetings, music on hold, announcements) as files. It is the source side of a migration to another tenant: use it on a read-only server connected to the source tenant. Only reads from the tenant; the package is the only thing written. The export stops without a package when a read fails or when Teams and Graph are connected to different tenants. What a person must decide later is in openPoints: a phone number is never copied, a user or group that no longer exists is left out, an audio file that could not be downloaded is named, a call that goes to an external number is marked. The package names the tenant it was read from and holds names, sign-in names and phone numbers of that tenant: tell the user where the folder is and treat it as customer data.")]
-    public Task<string> ExportMigrationPackage(
-        [Description("Maximum number of open points to return (default 100, at most 1000). All of them are in the package file.")] int limit = 100,
-        CancellationToken cancellationToken = default)
+    [Description("Reads the whole phone system of the connected tenant and writes it as a migration package: a new folder under 'migration' in the data folder of this server with migration-package.json (auto attendants with all call flows, menus and schedule links; call queues with all settings; resource accounts with usage location and licenses; schedules; the groups and users these objects name, with the members of each group) and the audio files (greetings, music on hold, announcements) as files. It is the source side of a migration to another tenant: use it on a read-only server connected to the source tenant. Only reads from the tenant; the package is the only thing written. The export stops without a package when a read fails or when Teams and Graph are connected to different tenants. What a person must decide later is in openPoints: a phone number is never copied, a user or group that no longer exists is left out, an audio file that could not be downloaded is named, a call that goes to an external number is marked. The package names the tenant it was read from and holds names, sign-in names and phone numbers of that tenant: tell the user where the folder is and treat it as customer data. The export takes minutes in a large tenant: if the call ends without an answer, session_status shows the export in progress, or the folder of the last package and its error.")]
+    public Task<string> ExportMigrationPackage(CancellationToken cancellationToken = default)
         => McpJson.RunAsync(async () =>
         {
             _tenant.RequireReady();
-            var result = await MigrationExport.ExportAsync(
+            var result = await _state.RunAsync(stage => MigrationExport.ExportAsync(
                 (script, operation) => _tenant.ReadAsync(script, operation, cancellationToken),
                 _environment.MigrationDirectory,
                 DateTimeOffset.UtcNow,
-                _tenant.TenantId);
+                _tenant.TenantId,
+                stage));
             var document = result.Document;
-            var take = Math.Clamp(limit <= 0 ? 100 : limit, 1, 1000);
+            const int take = OpenPointLimit;
             return new
             {
                 success = true,

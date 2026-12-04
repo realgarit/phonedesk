@@ -49,6 +49,10 @@ updates:
   # .NET 10 runtime files of the app; scripts/publish-mcp-server.sh fails on such a difference.
   - dependency-name: "Microsoft.Extensions.Hosting"
     versions: [">= 11.0.0"]
+  # The call-flow pictures use the SkiaSharp that Avalonia 11 ships (2.88.x), so both heads and the
+  # shared app folder load one Skia. SkiaSharp 3 and later need Avalonia 12.
+  - dependency-name: "SkiaSharp*"
+    versions: [">= 3.0.0"]
   schedule:
     interval: weekly
     day: monday

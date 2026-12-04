@@ -103,14 +103,14 @@ namespace PhoneDesk.ViewModels
                         new Dictionary<string, object?> { ["expected"] = expectation.Account, ["actual"] = identity?.GraphAccount }),
                     PhoneDesk.Operations.TenantIdentity.TeamsSignInOfOtherProfile => GetText(
                         UiTextKey.GetStartedIdentityTeamsOtherProfile,
-                        "Microsoft Teams is signed in to {tenant}, but that sign-in was not made for the profile in use. Microsoft Teams keeps one sign-in for the whole application. Select Connect Teams to sign in again.",
+                        "Microsoft Teams is signed in to {tenant} for another profile. Select Connect Teams to sign in for this profile.",
                         new Dictionary<string, object?>
                         {
                             ["tenant"] = string.IsNullOrWhiteSpace(identity?.TeamsTenantName) ? identity?.TeamsTenantId : identity?.TeamsTenantName
                         }),
                     PhoneDesk.Operations.TenantIdentity.GraphSignInOfOtherProfile => GetText(
                         UiTextKey.GetStartedIdentityGraphOtherProfile,
-                        "Microsoft Graph is signed in as {account}, but that sign-in was not made for the profile in use. Microsoft Graph keeps one sign-in for the whole application. Select Connect Graph to sign in again.",
+                        "Microsoft Graph is signed in as {account} for another profile. Select Connect Graph to sign in for this profile.",
                         new Dictionary<string, object?>
                         {
                             ["account"] = string.IsNullOrWhiteSpace(identity?.GraphAccount) ? identity?.GraphTenantId : identity?.GraphAccount

@@ -302,19 +302,8 @@
             <Grid Grid.Column="1" RowDefinitions="*,Auto">
 
                 <!-- Content Area -->
-                <Grid Grid.Row="0" Margin="20,18,20,10" RowDefinitions="Auto,Auto,*">
-                    <!-- A read-only window says so above every page: it reads a tenant and cannot change it. -->
-                    <Border Name="ReadOnlyBanner" IsVisible="{Binding IsReadOnly}"
-                            BorderBrush="{DynamicResource HealthWarningBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="12,7" Margin="0,0,0,12">
-                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                            <fi:SymbolIcon Symbol="Eye" FontSize="16" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource HealthWarningBrush}"/>
-                            <TextBlock Grid.Column="1" Text="{loc:Translate Key=MainReadOnlyBanner}"
-                                       FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                        </Grid>
-                    </Border>
-                    <Border Name="IntroductionPanel" Grid.Row="1" IsVisible="{Binding IsIntroductionVisible}"
+                <Grid Grid.Row="0" Margin="20,18,20,10" RowDefinitions="Auto,*">
+                    <Border Name="IntroductionPanel" Grid.Row="0" IsVisible="{Binding IsIntroductionVisible}"
                             Background="{DynamicResource AccentSoftBrush}" CornerRadius="10" Padding="14" Margin="0,0,0,12">
                         <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="12" RowSpacing="6">
                             <TextBlock Text="{Binding IntroductionTitle}" FontWeight="SemiBold" TextWrapping="Wrap"/>
@@ -329,7 +318,7 @@
                             </WrapPanel>
                         </Grid>
                     </Border>
-                    <TransitioningContentControl Grid.Row="2" Content="{Binding CurrentViewModel}">
+                    <TransitioningContentControl Grid.Row="1" Content="{Binding CurrentViewModel}">
                         <TransitioningContentControl.PageTransition>
                             <CrossFade Duration="0:0:0.15"/>
                         </TransitioningContentControl.PageTransition>
@@ -668,13 +657,7 @@
                                             VerticalAlignment="Center"/>
                             </Grid>
 
-                            <!-- The text is long in German: the button stands below it, not beside it. -->
-                            <StackPanel Name="ReadOnlyWindowRow" Spacing="8" IsVisible="{Binding CanOpenReadOnlyWindow}">
-                                <StackPanel>
-                                    <TextBlock Text="{loc:Translate Key=SettingsReadOnlyWindowTitle}" TextWrapping="Wrap"/>
-                                    <TextBlock Text="{loc:Translate Key=SettingsReadOnlyWindowDescription}"
-                                             FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
-                                </StackPanel>
+                            <StackPanel Name="ReadOnlyWindowRow" IsVisible="{Binding CanOpenReadOnlyWindow}">
                                 <Button Command="{Binding OpenReadOnlyWindowCommand}"
                                         Classes="IconText"
                                         HorizontalAlignment="Left">

@@ -253,7 +253,6 @@ public static class MigrationExport
                     MailEnabled = group.MailEnabled,
                     SecurityEnabled = group.SecurityEnabled,
                     MemberIds = group.Members.Select(member => member.Id).OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToList(),
-                    MembersError = group.MembersError
                 })
                 .OrderBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
@@ -488,7 +487,6 @@ public static class MigrationExport
 
         public List<MemberRow> Members { get; init; } = new();
 
-        public string MembersError { get; init; } = string.Empty;
     }
 
     private sealed class MemberRow
@@ -961,27 +959,21 @@ public static class MigrationExport
                     if ("$_" -notmatch $pdGone) { throw }
                 }
                 $pdMembers = @()
-                $pdMembersError = ''
                 # An "if" used as a value turns a list with one entry into that entry: the list is built first.
                 $pdGroupTypes = @()
                 if ($pdGroup) {
                     $pdGroupTypes = @(@($pdGroup.GroupTypes) | Where-Object { $_ } | ForEach-Object { [string]$_ })
-                    try {
-                        foreach ($pdMember in @(Get-MgGroupMember -GroupId ([string]$pdGroupId) -All -ErrorAction Stop)) {
-                            if (-not $pdMember) { continue }
-                            $pdMore = $pdMember.AdditionalProperties
-                            $pdMembers += @([ordered]@{
-                                id = [string]$pdMember.Id
-                                type = if ($pdMore) { [string]$pdMore['@odata.type'] } else { '' }
-                                userPrincipalName = if ($pdMore) { [string]$pdMore['userPrincipalName'] } else { '' }
-                                displayName = if ($pdMore) { [string]$pdMore['displayName'] } else { '' }
-                                mail = if ($pdMore) { [string]$pdMore['mail'] } else { '' }
-                            })
-                        }
-                    }
-                    catch {
-                        $pdMembers = @()
-                        $pdMembersError = "$_"
+                    # A failed read of the members stops the export: a package without the agents of a queue is not complete.
+                    foreach ($pdMember in @(Get-MgGroupMember -GroupId ([string]$pdGroupId) -All -ErrorAction Stop)) {
+                        if (-not $pdMember) { continue }
+                        $pdMore = $pdMember.AdditionalProperties
+                        $pdMembers += @([ordered]@{
+                            id = [string]$pdMember.Id
+                            type = if ($pdMore) { [string]$pdMore['@odata.type'] } else { '' }
+                            userPrincipalName = if ($pdMore) { [string]$pdMore['userPrincipalName'] } else { '' }
+                            displayName = if ($pdMore) { [string]$pdMore['displayName'] } else { '' }
+                            mail = if ($pdMore) { [string]$pdMore['mail'] } else { '' }
+                        })
                     }
                 }
                 $pdGroupRows += @([ordered]@{
@@ -997,7 +989,6 @@ public static class MigrationExport
                     mailEnabled = if ($pdGroup) { [bool]$pdGroup.MailEnabled } else { $false }
                     securityEnabled = if ($pdGroup) { [bool]$pdGroup.SecurityEnabled } else { $false }
                     members = @($pdMembers)
-                    membersError = $pdMembersError
                 })
             }
 

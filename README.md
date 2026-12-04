@@ -147,15 +147,20 @@ backups in the folder `PhoneDesk\read-only`, apart from the window that changes.
 not offered in an install from the Microsoft Store. The MCP server has the same mode:
 see [A read-only server](docs/mcp-server.md#a-read-only-server-for-a-tenant-that-must-not-change).
 
-### Export a tenant for a migration
+### Move a phone system to another tenant
 
 The **Migration** page (Tools) exports the phone system of the connected tenant as a migration
 package: a folder with one JSON file (auto attendants, call queues, resource accounts, schedules,
 and the groups and users they name) and the audio files. The export only reads, so it also works
 in a read-only window. The page lists the open points: what a person must decide before the
-objects are created in another tenant, for example a phone number, which is never copied. The
-comparison with the target tenant and the creation there are not in this version. The package
-holds names and phone numbers of the tenant: treat the folder as customer data. See
+objects are created in another tenant, for example a phone number, which is never copied.
+
+In a window connected to the target tenant, **Import a package** compares the package with the
+target: what is created, what exists and is used, and what blocks the import. A name prefix and
+a domain map solve taken names and other domains. **Create in this tenant** reads the target
+again, asks for confirmation and creates the objects. Users are never created. When a run stops,
+create again: what was created is used, not made twice. The package holds names and phone
+numbers of the tenant: treat the folder as customer data. See
 [The migration package](docs/mcp-server.md#the-migration-package).
 
 ## Updates

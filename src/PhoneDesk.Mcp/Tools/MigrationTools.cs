@@ -13,32 +13,36 @@ namespace PhoneDesk.Mcp.Tools;
 internal sealed class MigrationTools
 {
     private const int OpenPointLimit = 100;
-    private const string PackageFolderDescription = "The folder of the migration package: the folder export_migration_package returned, or its name under 'migration' in the data folder of this server.";
-    private const string NamePrefixDescription = "Optional text put in front of the names of auto attendants, call queues, schedules, created groups and the display names of resource accounts, for example 'New '. Use it when a name is taken in the target.";
-    private const string DomainMapDescription = "Optional domain map for sign-in names, as source=target entries split by commas, for example 'contoso.com=fabrikam.com'. A domain without an entry stays the same. Users and resource accounts are found and created in the target by the mapped sign-in name.";
+    private const string PackageFolderDescription = "The folder export_migration_package returned, or its name under 'migration' in the data folder of this server.";
+    private const string NamePrefixDescription = "Optional text put in front of the names of the objects the import creates, for example 'New '. Use it when a name is taken in the target.";
+    private const string DomainMapDescription = "Optional source=target domain pairs for sign-in names, split by commas, for example 'contoso.com=fabrikam.com'.";
     private readonly TenantGateway _tenant;
     private readonly McpEnvironment _environment;
-    private readonly MigrationExportState _state;
+    private readonly MigrationExportState _export;
+    private readonly MigrationImportState _import;
     private readonly ChangeGate _changes;
     private readonly CreatedObjectGuard _guard;
 
-    public MigrationTools(TenantGateway tenant, McpEnvironment environment, MigrationExportState state, ChangeGate changes, CreatedObjectGuard guard)
+    public MigrationTools(
+        TenantGateway tenant, McpEnvironment environment, MigrationExportState export, MigrationImportState import, ChangeGate changes, CreatedObjectGuard guard)
     {
         _tenant = tenant;
         _environment = environment;
-        _state = state;
+        _export = export;
+        _import = import;
         _changes = changes;
         _guard = guard;
     }
 
     [McpServerTool(Name = "export_migration_package", ReadOnly = true, Idempotent = false, OpenWorld = true)]
-    [Description("Reads the whole phone system of the connected tenant and writes it as a migration package: a new folder under 'migration' in the data folder of this server with migration-package.json (auto attendants with all call flows, menus and schedule links; call queues with all settings; resource accounts with usage location and licenses; schedules; the groups and users these objects name, with the members of each group) and the audio files (greetings, music on hold, announcements) as files. It is the source side of a migration to another tenant: use it on a read-only server connected to the source tenant. Only reads from the tenant; the package is the only thing written. The export stops without a package when a read fails or when Teams and Graph are connected to different tenants. What a person must decide later is in openPoints: a phone number is never copied, a user or group that no longer exists is left out, an audio file that could not be downloaded is named, a call that goes to an external number is marked. The package names the tenant it was read from and holds names, sign-in names and phone numbers of that tenant: tell the user where the folder is and treat it as customer data. The export takes minutes in a large tenant: if the call ends without an answer, session_status shows the export in progress, or the folder of the last package and its error.")]
+    [Description("Reads the phone system of the connected tenant (auto attendants, call queues, resource accounts, schedules, the groups and users they name, audio files) and writes it as a migration package folder under 'migration' in the data folder. The source side of a migration: use it on a read-only server connected to the source tenant. Only reads the tenant. openPoints lists what a person must decide; phone numbers are never copied. The package holds customer data. When the call ends without an answer, session_status shows the export.")]
     public Task<string> ExportMigrationPackage(CancellationToken cancellationToken = default)
         => McpJson.RunAsync(async () =>
         {
             _tenant.RequireReady();
-            var result = await _state.RunAsync(stage => MigrationExport.ExportAsync(
-                (script, operation) => _tenant.ReadAsync(script, operation, cancellationToken),
+            // A client that gives up waiting does not stop the export: it would fail the same way on every retry.
+            var result = await _export.RunAsync(stage => MigrationExport.ExportAsync(
+                (script, operation) => _tenant.ReadAsync(script, operation, CancellationToken.None),
                 _environment.MigrationDirectory,
                 DateTimeOffset.UtcNow,
                 _tenant.TenantId,
@@ -78,59 +82,86 @@ internal sealed class MigrationTools
             };
         });
 
-    [McpServerTool(Name = "compare_migration_package", ReadOnly = true, Idempotent = true, OpenWorld = true)]
-    [Description("Reads the connected tenant as the target of a migration and compares it with a migration package: what would be created, what exists and would be used as it is, and what stops the import (a name that is taken, a domain the target does not have, a sign-in name used by another account). Users are never created: a user the package names is found in the target by its sign-in name after the domain map, and is left out with a point when it is not there. A phone number is never copied. Only reads the tenant. Connect Teams and Graph to the target tenant first; the tool refuses the source tenant of the package.")]
-    public Task<string> CompareMigrationPackage(
-        [Description(PackageFolderDescription)] string packageFolder,
-        [Description(NamePrefixDescription)] string? namePrefix = null,
-        [Description(DomainMapDescription)] string? domainMap = null,
-        CancellationToken cancellationToken = default)
-        => McpJson.RunAsync(async () => Describe(await CompareAsync(packageFolder, namePrefix, domainMap, cancellationToken)));
-
     [McpServerTool(Name = "import_migration_package", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true)]
-    [Description("CHANGES THE TENANT. Creates the phone system of a migration package in the connected tenant: groups, resource accounts with usage location and license, audio files, schedules, call queues, auto attendants with all call flows and menus, and the links between resource accounts and their objects, in that order. Call it first without planId: it compares like compare_migration_package, returns the plan and the script, and changes nothing. Show the plan to the user, then call it again with the same arguments and the planId. The plan runs only while the target reads the same as at the time of the plan, and only in that tenant. Each object is created on its own; one that fails is reported and what depends on it is skipped. A journal beside the package records what was created, so calling the tool again after a failure continues without creating anything twice. A tenant backup is taken first. Phone numbers are not assigned: assign them afterwards.")]
+    [Description("CHANGES THE TENANT. Creates the phone system of a migration package in the connected target tenant. Without planId it only reads and compares: what is created, what exists and is used, what blocks the import, and a planId when it can run. Show that to the user, then call again with the same arguments and the planId. Users are never created and phone numbers are never copied. After a failure, call it again: a journal beside the package keeps what was created. When the call ends without an answer, session_status shows the run.")]
     public Task<string> ImportMigrationPackage(
         [Description(PackageFolderDescription)] string packageFolder,
         [Description(NamePrefixDescription)] string? namePrefix = null,
         [Description(DomainMapDescription)] string? domainMap = null,
-        [Description("The planId from the first call. Omit to get the plan.")] string? planId = null,
+        [Description("The planId from the first call. Omit to compare.")] string? planId = null,
         CancellationToken cancellationToken = default)
         => McpJson.RunAsync(async () =>
         {
-            var plan = await CompareAsync(packageFolder, namePrefix, domainMap, cancellationToken);
-            var script = MigrationImport.GetApplyCommand(plan);
+            _tenant.RequireReady();
+            var plan = await MigrationImport.CompareAsync(
+                (script, operation) => _tenant.ReadAsync(script, operation, cancellationToken),
+                ResolveFolder(packageFolder),
+                MigrationImportOptions.Parse(namePrefix, domainMap),
+                _tenant.TenantId);
+            if (!plan.CanApply)
+            {
+                return new { comparison = Describe(plan) };
+            }
+
             var document = MigrationPackage.ReadFolder(plan.PackageFolder);
             MigrationImportOutcome? outcome = null;
+            string? journalError = null;
             async Task RecordAsync(Services.OperationResult<string> result, CancellationToken token)
             {
                 var output = OutputOf(result);
                 outcome = MigrationImport.ParseOutcome(output);
-                MigrationImport.RecordOutcome(plan, outcome);
+                try
+                {
+                    MigrationImport.RecordOutcome(plan, outcome);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    journalError = error.Message;
+                }
+
                 foreach (var created in outcome.Created)
                 {
                     if (LedgerType(created, document) is { } type)
                     {
-                        await _guard.ClaimProvenAsync(type, created.Name, "MigrationImport", output, token);
+                        await _guard.ClaimProvenAsync(type, created.Name, "MigrationImport", output, CancellationToken.None);
                     }
                 }
             }
 
-            var summary = $"Import the phone system of {Label(plan.SourceName, plan.SourceTenantId)} into {Label(plan.TargetName, plan.TargetTenantId)}: " +
-                          $"create {plan.Count(MigrationImportAction.Create)} object(s), use {plan.Count(MigrationImportAction.Reuse)} that exist." +
-                          (plan.Points.Count > 0 ? " " + string.Join(" ", plan.Points.Select(point => point.Message)) : string.Empty);
-            var response = await _changes.PlanOrApplyAsync(
-                new ChangeRequest("MigrationImport", Label(plan.TargetName, plan.TargetTenantId), script, summary)
-                {
-                    ApprovedState = plan.TargetState,
-                    IsSuccess = result => MigrationImport.ParseOutcome(OutputOf(result)).Succeeded,
-                    OnSuccessAsync = RecordAsync,
-                    OnFailureAsync = RecordAsync
-                },
-                planId,
-                cancellationToken);
+            var request = new ChangeRequest(
+                "MigrationImport",
+                Label(plan.TargetName, plan.TargetTenantId),
+                MigrationImport.GetApplyCommand(plan),
+                $"Import the phone system of {Label(plan.SourceName, plan.SourceTenantId)} into {Label(plan.TargetName, plan.TargetTenantId)}: " +
+                $"create {plan.Count(MigrationImportAction.Create)} object(s), use {plan.Count(MigrationImportAction.Reuse)} that exist.")
+            {
+                ApprovedState = plan.TargetState,
+                IsSuccess = result => MigrationImport.ParseOutcome(OutputOf(result)).Succeeded,
+                OnSuccessAsync = RecordAsync,
+                OnFailureAsync = RecordAsync
+            };
+            if (string.IsNullOrWhiteSpace(planId))
+            {
+                return new { comparison = Describe(plan), change = await _changes.PlanOrApplyAsync(request, null, cancellationToken) };
+            }
+
+            // A client that gives up waiting does not stop the run: what it created would be in no journal.
+            _import.Start(plan);
+            object response;
+            try
+            {
+                response = await _changes.PlanOrApplyAsync(request, planId, CancellationToken.None);
+            }
+            catch (Exception error)
+            {
+                _import.End(outcome, error.Message);
+                throw;
+            }
+
+            _import.End(outcome, journalError);
             if (outcome is null)
             {
-                return new { comparison = Describe(plan), change = response };
+                return new { change = response };
             }
 
             return new
@@ -141,24 +172,18 @@ internal sealed class MigrationTools
                 failed = outcome.Failed.Select(item => new { key = item.Key, error = item.Message }),
                 skipped = outcome.Skipped.Select(item => new { key = item.Key, reason = item.Message }),
                 journal = Path.Combine(plan.PackageFolder, MigrationImportJournal.FileName(plan.TargetTenantId)),
+                journalError,
                 openPoints = plan.Points.Where(point => !point.Blocking).Select(point => point.Message)
                     .Concat(plan.PackagePoints.Select(point => point.Message)),
-                next = outcome.Succeeded
-                    ? "Assign phone numbers to the resource accounts and work through the open points."
-                    : "Fix the cause of the failed steps, then call import_migration_package again: what was created is used again and not created twice."
+                next = journalError is not null
+                    ? "The journal could not be written, so the next comparison shows the objects of this run as taken. Fix the cause before the import runs again."
+                    : !outcome.Completed
+                        ? "The run stopped before its end. Call import_migration_package without planId to see what is left."
+                        : outcome.Succeeded
+                            ? "Assign phone numbers to the resource accounts and work through the open points."
+                            : "Fix the cause of the failed steps, then call import_migration_package again: what was created is used again and not created twice."
             };
         });
-
-    private async Task<MigrationImportPlan> CompareAsync(string packageFolder, string? namePrefix, string? domainMap, CancellationToken cancellationToken)
-    {
-        _tenant.RequireReady();
-        var options = MigrationImportOptions.Parse(namePrefix, domainMap);
-        return await MigrationImport.CompareAsync(
-            (script, operation) => _tenant.ReadAsync(script, operation, cancellationToken),
-            ResolveFolder(packageFolder),
-            options,
-            _tenant.TenantId);
-    }
 
     /// <summary>A full path, or the name of a package folder below the migration folder of this server.</summary>
     private string ResolveFolder(string packageFolder)
@@ -217,6 +242,7 @@ internal sealed class MigrationTools
         create = plan.Count(MigrationImportAction.Create),
         reuse = plan.Count(MigrationImportAction.Reuse),
         blocked = plan.Count(MigrationImportAction.Blocked),
+        pendingSteps = plan.PendingSteps,
         items = plan.Items.Select(item => new
         {
             key = item.Key,
@@ -230,10 +256,10 @@ internal sealed class MigrationTools
         points = plan.Points.Where(point => !point.Blocking).Select(Point),
         packagePoints = plan.PackagePoints.Select(point => new { code = point.Code, objectType = point.ObjectType, objectName = point.ObjectName, detail = point.Detail, message = point.Message }),
         next = plan.CanApply
-            ? "Show the plan to the user. import_migration_package with the same arguments creates it."
+            ? "Show the plan to the user. Call import_migration_package again with the same arguments and the planId to run it."
             : plan.Blockers.Any()
-                ? "The import cannot run. Fix the blockers: a name prefix frees taken names, a domain map maps sign-in names to a domain of the target."
-                : "The target already has every object of the package."
+                ? "The import cannot run. Fix the blockers: ask the user for a name prefix for taken names, or a domain map for sign-in names."
+                : "The target already has every object of the package. Nothing is left to do."
     };
 
     private static object Point(MigrationImportPoint point)

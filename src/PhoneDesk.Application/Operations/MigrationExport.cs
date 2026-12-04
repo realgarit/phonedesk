@@ -232,7 +232,7 @@ public static class MigrationExport
                             .ToList(),
                         DirectoryError = details is null
                             ? "The directory returned no data for the account."
-                            : details.Found ? string.Empty : details.Error.Length > 0 ? details.Error : "The account was not found in the directory."
+                            : details.Found ? string.Empty : "The account was not found in the directory."
                     };
                 })
                 .OrderBy(item => item.UserPrincipalName, StringComparer.OrdinalIgnoreCase)
@@ -243,7 +243,6 @@ public static class MigrationExport
                 {
                     Id = group.Id,
                     Found = group.Found,
-                    Error = group.Error,
                     DisplayName = group.DisplayName,
                     Mail = group.Mail,
                     MailNickname = group.MailNickname,
@@ -467,8 +466,6 @@ public static class MigrationExport
 
         public bool Found { get; init; }
 
-        public string Error { get; init; } = string.Empty;
-
         public string DisplayName { get; init; } = string.Empty;
 
         public string Mail { get; init; } = string.Empty;
@@ -511,8 +508,6 @@ public static class MigrationExport
         public string Id { get; init; } = string.Empty;
 
         public bool Found { get; init; }
-
-        public string Error { get; init; } = string.Empty;
 
         public string UsageLocation { get; init; } = string.Empty;
 
@@ -927,7 +922,6 @@ public static class MigrationExport
                     $pdUserRows += @([ordered]@{
                         id = [string]$pdUserId
                         found = $true
-                        error = ''
                         userPrincipalName = [string]$pdUser.UserPrincipalName
                         displayName = [string]$pdUser.DisplayName
                         mail = [string]$pdUser.Mail
@@ -939,7 +933,6 @@ public static class MigrationExport
                     $pdUserRows += @([ordered]@{
                         id = [string]$pdUserId
                         found = $false
-                        error = ''
                         userPrincipalName = ''
                         displayName = ''
                         mail = ''
@@ -951,7 +944,6 @@ public static class MigrationExport
             $pdGroupRows = @()
             foreach ($pdGroupId in @(@($pdRequest.groups) | Where-Object { $_ })) {
                 $pdGroup = $null
-                $pdGroupError = ''
                 try {
                     $pdGroup = Get-MgGroup -GroupId ([string]$pdGroupId) -Property 'Id,DisplayName,Mail,MailNickname,Description,Visibility,GroupTypes,MailEnabled,SecurityEnabled' -ErrorAction Stop
                 }
@@ -979,7 +971,6 @@ public static class MigrationExport
                 $pdGroupRows += @([ordered]@{
                     id = [string]$pdGroupId
                     found = [bool]$pdGroup
-                    error = $pdGroupError
                     displayName = if ($pdGroup) { [string]$pdGroup.DisplayName } else { '' }
                     mail = if ($pdGroup) { [string]$pdGroup.Mail } else { '' }
                     mailNickname = if ($pdGroup) { [string]$pdGroup.MailNickname } else { '' }
@@ -999,7 +990,6 @@ public static class MigrationExport
                     $pdAccountRows += @([ordered]@{
                         id = [string]$pdAccountId
                         found = $true
-                        error = ''
                         usageLocation = [string]$pdAccount.UsageLocation
                         skuIds = @(@($pdAccount.AssignedLicenses) | Where-Object { $_ -and $_.SkuId } | ForEach-Object { [string]$_.SkuId })
                     })
@@ -1009,7 +999,6 @@ public static class MigrationExport
                     $pdAccountRows += @([ordered]@{
                         id = [string]$pdAccountId
                         found = $false
-                        error = ''
                         usageLocation = ''
                         skuIds = @()
                     })

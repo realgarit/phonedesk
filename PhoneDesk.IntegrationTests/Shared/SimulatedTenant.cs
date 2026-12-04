@@ -566,6 +566,9 @@ public sealed class SimulatedTenantPowerShell : IPowerShellContextService
                 }
             }
 
+            // The app's host stops a script when its caller cancels, and its output is lost.
+            cancellationToken.ThrowIfCancellationRequested();
+
             // Like the app's host, a warning is part of the output.
             var written = _shell.Streams.Information.Select(record => record.MessageData?.ToString() ?? string.Empty).Concat(output)
                 .Concat(_shell.Streams.Warning.Select(warning => "WARNING: " + warning));

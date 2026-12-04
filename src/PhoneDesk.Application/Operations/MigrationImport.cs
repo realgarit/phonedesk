@@ -96,12 +96,18 @@ public sealed class MigrationTargetAccount
     public string Upn { get; init; } = string.Empty;
     public string Id { get; init; } = string.Empty;
     public string ApplicationId { get; init; } = string.Empty;
+
+    /// <summary>The auto attendant or call queue the account serves; empty when it serves none.</summary>
+    public string ConfigurationId { get; init; } = string.Empty;
 }
 
 public sealed class MigrationTargetNamed
 {
     public string Name { get; init; } = string.Empty;
     public List<string> Ids { get; init; } = new();
+
+    /// <summary>For a group of this name that exists once: the IDs of its members.</summary>
+    public List<string> Members { get; init; } = new();
 }
 
 public enum MigrationImportAction
@@ -145,9 +151,12 @@ public sealed class MigrationImportPlan
 
     internal JsonObject Steps { get; init; } = new();
 
+    /// <summary>The steps that change the target: objects to create, and members, settings and links still to be made.</summary>
+    public int PendingSteps { get; init; }
+
     public IEnumerable<MigrationImportPoint> Blockers => Points.Where(point => point.Blocking);
 
-    public bool CanApply => !Blockers.Any() && Items.Any(item => item.Action == MigrationImportAction.Create);
+    public bool CanApply => !Blockers.Any() && PendingSteps > 0;
 
     public int Count(MigrationImportAction action) => Items.Count(item => item.Action == action);
 }
@@ -159,6 +168,9 @@ public sealed record MigrationImportOutcome(
     IReadOnlyList<MigrationImportProblem> Skipped,
     bool Completed)
 {
+    /// <summary>The steps that changed an object this import created earlier (the exits of a call queue), with the ID of that object.</summary>
+    public IReadOnlyList<MigrationImportCreated> Done { get; init; } = Array.Empty<MigrationImportCreated>();
+
     public bool Succeeded => Completed && Failed.Count == 0 && Skipped.Count == 0;
 }
 
@@ -206,32 +218,32 @@ public static class MigrationImport
     public const string MemberLeftOut = "memberLeftOut";
     /// <summary>A resource account gets no license: the target has no free Teams Phone Resource Account license.</summary>
     public const string LicenseMissing = "licenseMissing";
-    /// <summary>A group or a resource account of the same name exists in the target and is used as it is.</summary>
-    public const string ExistingReused = "existingReused";
+    /// <summary>Auto attendants send calls to each other or to themselves: the call that closes the circle is left out.</summary>
+    public const string AttendantCycle = "attendantCycle";
+    /// <summary>The callback of a call queue stays off, because the group that gets its e-mail is not created.</summary>
+    public const string CallbackOff = "callbackOff";
 
     // Blockers: the import does not run.
     /// <summary>An auto attendant, call queue or schedule of the same name exists in the target. Use a name prefix.</summary>
     public const string NameTaken = "nameTaken";
     /// <summary>The sign-in name of a resource account is used by a user or by an account of the other kind.</summary>
     public const string AccountTaken = "accountTaken";
+    /// <summary>A resource account of the target serves an object that this import did not create.</summary>
+    public const string AccountInUse = "accountInUse";
     /// <summary>The domain of a resource account is not a domain of the target tenant. Give a domain map.</summary>
     public const string DomainMissing = "domainMissing";
     /// <summary>More than one group of the name exists in the target.</summary>
     public const string GroupAmbiguous = "groupAmbiguous";
-    /// <summary>Auto attendants send calls to each other in a circle, so none can be created first.</summary>
-    public const string AttendantCycle = "attendantCycle";
+    /// <summary>A distribution list, a mail-enabled security group or a dynamic group: Microsoft Graph cannot create it.</summary>
+    public const string GroupNotCreatable = "groupNotCreatable";
     /// <summary>A schedule has a type this version does not create.</summary>
     public const string ScheduleType = "scheduleType";
 
-    public static readonly IReadOnlyList<string> PointCodes = new[]
-    {
-        UserLeftOut, GroupLeftOut, TargetLeftOut, MemberLeftOut, LicenseMissing, ExistingReused,
-        NameTaken, AccountTaken, DomainMissing, GroupAmbiguous, AttendantCycle, ScheduleType
-    };
-
-    private const string NewLine = "\n";
     private const int Retries = 8;
     private const int RetryDelaySeconds = 15;
+
+    // A new resource account is not visible to every service at once. Only these errors are worth a wait.
+    private const string RetryOn = "does not exist|not found|NotFound";
 
     private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
 
@@ -334,7 +346,7 @@ public static class MigrationImport
     }
 
     /// <summary>The script that creates the plan in the target. It stops before any change when Teams or Graph is connected to another tenant.</summary>
-    /// <exception cref="InvalidOperationException">The plan has blockers or nothing to create.</exception>
+    /// <exception cref="InvalidOperationException">The plan has blockers or nothing to do.</exception>
     public static string GetApplyCommand(MigrationImportPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
@@ -342,12 +354,13 @@ public static class MigrationImport
         {
             throw new InvalidOperationException(plan.Blockers.Any()
                 ? "The import cannot run: " + string.Join(" ", plan.Blockers.Select(point => point.Message))
-                : "The target already has every object of the package. There is nothing to create.");
+                : "The target already has every object of the package. There is nothing to do.");
         }
 
         var payload = (JsonObject)plan.Steps.DeepClone();
         payload["retries"] = Retries;
         payload["retryDelaySeconds"] = RetryDelaySeconds;
+        payload["retryOn"] = RetryOn;
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload.ToJsonString()));
         return TenantFence.Wrap(ApplyTemplate.Replace("__PLAN__", encoded, StringComparison.Ordinal), plan.TargetTenantId);
     }
@@ -356,18 +369,21 @@ public static class MigrationImport
     public static MigrationImportOutcome ParseOutcome(string? output)
     {
         var created = new List<MigrationImportCreated>();
+        var done = new List<MigrationImportCreated>();
         var failed = new List<MigrationImportProblem>();
         var skipped = new List<MigrationImportProblem>();
         var completed = false;
         foreach (var raw in (output ?? string.Empty).Split('\n'))
         {
             var line = raw.Trim();
-            if (line.StartsWith(CreatedMarker, StringComparison.Ordinal))
+            if (line.StartsWith(CreatedMarker, StringComparison.Ordinal) || line.StartsWith(DoneMarker, StringComparison.Ordinal))
             {
-                var parts = line[CreatedMarker.Length..].Split('|', 3);
-                if (parts.Length == 3 && created.All(item => item.Key != parts[0]))
+                var isCreated = line.StartsWith(CreatedMarker, StringComparison.Ordinal);
+                var into = isCreated ? created : done;
+                var parts = line[(isCreated ? CreatedMarker : DoneMarker).Length..].Split('|', 3);
+                if (parts.Length == 3 && into.All(item => item.Key != parts[0]))
                 {
-                    created.Add(new MigrationImportCreated(parts[0], KindOf(parts[0]), parts[1], parts[2]));
+                    into.Add(new MigrationImportCreated(parts[0], KindOf(parts[0]), parts[1], parts[2]));
                 }
             }
             else if (line.StartsWith(FailedMarker, StringComparison.Ordinal))
@@ -386,21 +402,22 @@ public static class MigrationImport
             }
         }
 
-        return new MigrationImportOutcome(created, failed, skipped, completed);
+        return new MigrationImportOutcome(created, failed, skipped, completed) { Done = done };
     }
 
-    /// <summary>Writes what a run created to the journal beside the package, so the next run reuses it.</summary>
+    /// <summary>Writes what a run created and changed to the journal beside the package, so the next run reuses it.</summary>
+    /// <exception cref="IOException">The journal cannot be written. The next comparison then finds the new objects as taken.</exception>
     public static void RecordOutcome(MigrationImportPlan plan, MigrationImportOutcome outcome)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(outcome);
-        if (outcome.Created.Count == 0)
+        if (outcome.Created.Count == 0 && outcome.Done.Count == 0)
         {
             return;
         }
 
         var journal = MigrationImportJournal.Read(plan.PackageFolder, plan.TargetTenantId);
-        foreach (var item in outcome.Created)
+        foreach (var item in outcome.Created.Concat(outcome.Done))
         {
             journal.Entries[item.Key] = new MigrationImportJournalEntry(item.Id, item.Name);
         }
@@ -408,21 +425,27 @@ public static class MigrationImport
         journal.Write(plan.PackageFolder);
     }
 
-    public static string Describe(MigrationImportPoint point) => point.Code switch
+    /// <summary>The point as an English sentence, with the object it is about.</summary>
+    public static string Describe(MigrationImportPoint point) => $"{point.ObjectName}: {Sentence(point)}";
+
+    /// <summary>The point as an English sentence, without the object it is about. The desktop catalog has the same text.</summary>
+    public static string Sentence(MigrationImportPoint point) => point.Code switch
     {
-        UserLeftOut => $"{point.ObjectName}: the user {point.Detail} is not in the target tenant and is left out.",
-        GroupLeftOut => $"{point.ObjectName}: the group {point.Detail} did not exist in the source tenant and is left out.",
-        TargetLeftOut => $"{point.ObjectName}: calls to {point.Detail} are left out, because the target is not created.",
-        MemberLeftOut => $"{point.ObjectName}: the member {point.Detail} is not added.",
-        LicenseMissing => $"{point.ObjectName}: no free {PhoneSystemSku} license in the target tenant. Assign the license by hand.",
-        ExistingReused => $"{point.ObjectName}: exists in the target tenant and is used as it is.",
-        NameTaken => $"{point.ObjectName}: the name is taken in the target tenant. Use a name prefix.",
-        AccountTaken => $"{point.ObjectName}: the sign-in name {point.Detail} is taken in the target tenant.",
-        DomainMissing => $"{point.ObjectName}: the domain {point.Detail} is not a domain of the target tenant. Give a domain map.",
-        GroupAmbiguous => $"{point.ObjectName}: the target tenant has {point.Detail} groups of this name.",
-        AttendantCycle => $"{point.ObjectName}: the auto attendants send calls to each other in a circle ({point.Detail}).",
-        ScheduleType => $"{point.ObjectName}: the schedule type {point.Detail} is not created by this version.",
-        _ => $"{point.ObjectName}: {point.Code} {point.Detail}".Trim()
+        UserLeftOut => $"The user {point.Detail} is not in the target tenant and is left out.",
+        GroupLeftOut => $"The group {point.Detail} did not exist in the source tenant and is left out.",
+        TargetLeftOut => $"Calls to {point.Detail} are left out, because this target is not created.",
+        MemberLeftOut => $"The member {point.Detail} is not added.",
+        LicenseMissing => "No free Teams Phone Resource Account license in the target tenant. Assign the license by hand.",
+        AttendantCycle => $"Calls to {point.Detail} are left out, because the auto attendants send calls to each other. Set this target by hand after the import.",
+        CallbackOff => "The callback stays off, because the group that gets its e-mail is not created. Switch it on by hand.",
+        NameTaken => "The name is taken in the target tenant. Use a name prefix.",
+        AccountTaken => $"The sign-in name {point.Detail} is taken in the target tenant.",
+        AccountInUse => $"The resource account serves the object {point.Detail} in the target tenant. Remove that link, or map the sign-in name to another domain.",
+        DomainMissing => $"The domain {point.Detail} is not a domain of the target tenant. Give a domain map.",
+        GroupAmbiguous => $"The target tenant has {point.Detail} groups of this name.",
+        GroupNotCreatable => "Microsoft Graph cannot create a distribution list, a mail-enabled security group or a dynamic group. Create the group by hand, then check again: the import uses it by name.",
+        ScheduleType => $"The schedule type {point.Detail} is not created by this version.",
+        _ => $"{point.Code} {point.Detail}".Trim()
     };
 
     /// <summary>The kind of an object, from its key.</summary>
@@ -486,9 +509,17 @@ public static class MigrationImport
         private readonly Dictionary<string, Func<JsonNode>> _groups = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly HashSet<string> _accounts = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Source account ID to the account of the same sign-in name that exists in the target.</summary>
+        private readonly Dictionary<string, MigrationTargetAccount> _existingAccounts = new(StringComparer.OrdinalIgnoreCase);
+
         private readonly HashSet<string> _audio = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _schedules = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _attendants;
+
+        /// <summary>The auto attendants planned so far. A call to one that is not planned yet would close a circle.</summary>
+        private readonly HashSet<string> _attendantsPlanned = new(StringComparer.OrdinalIgnoreCase);
+
         private readonly HashSet<string> _queues;
 
         public PlanBuilder(MigrationPackageDocument document, string folder, MigrationTarget target, MigrationImportOptions options, MigrationImportJournal journal)
@@ -517,6 +548,7 @@ public static class MigrationImport
             foreach (var attendant in AttendantOrder())
             {
                 PlanAttendant(attendant);
+                _attendantsPlanned.Add(attendant.Id);
             }
 
             PlanLinks();
@@ -526,6 +558,8 @@ public static class MigrationImport
             }
 
             var steps = new JsonObject { ["existing"] = _existing, ["steps"] = _steps };
+            // An audio file that exists is only looked up for the objects that use it: alone it is nothing to do.
+            var pending = _steps.Count(step => step!["kind"]?.GetValue<string>() != AudioKind || step["existingId"] is null);
             return new MigrationImportPlan
             {
                 TargetTenantId = _target.TenantId,
@@ -535,11 +569,13 @@ public static class MigrationImport
                 PackageFolder = _folder,
                 Items = _items,
                 Points = _points.Distinct().ToList(),
-                PackagePoints = _document.OpenPoints
+                // Found again from the package, so a package of an earlier version names what this version leaves out.
+                PackagePoints = MigrationPackage.FindOpenPoints(_document)
                     .Where(point => point.Code is not (MigrationPackage.UserNotFound or MigrationPackage.GroupNotFound))
                     .ToList(),
                 TargetState = JsonSerializer.Serialize(_target, ReadOptions) + "|" + JsonSerializer.Serialize(_journal.Entries),
-                Steps = steps
+                Steps = steps,
+                PendingSteps = pending
             };
         }
 
@@ -609,28 +645,25 @@ public static class MigrationImport
                     var id = ids[0];
                     _existing[key] = id;
                     _groups[group.Id] = () => JsonValue.Create(id)!;
-                    _items.Add(new MigrationImportItem(key, GroupKind, group.DisplayName, name, MigrationImportAction.Reuse, id));
-                    if (!_journal.Entries.TryGetValue(key, out var entry) || entry.Id != id)
+                    // A group this import created gets the members an earlier run could not add; any other group is used as it is.
+                    var present = _target.Groups.Where(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)).SelectMany(item => item.Members);
+                    var missing = Created(key, id) ? Members(group, name, present) : new JsonArray();
+                    if (missing.Count > 0)
                     {
-                        _points.Add(new MigrationImportPoint(ExistingReused, MigrationPackage.GroupType, name, string.Empty, false));
+                        _steps.Add(new JsonObject { ["key"] = key, ["kind"] = GroupKind, ["name"] = name, ["members"] = missing });
                     }
 
+                    _items.Add(new MigrationImportItem(key, GroupKind, group.DisplayName, name, MigrationImportAction.Reuse, id));
                     continue;
                 }
 
-                var members = new JsonArray();
-                foreach (var memberId in group.MemberIds)
+                if (!CanCreate(group))
                 {
-                    if (_users.TryGetValue(memberId, out var userId))
-                    {
-                        members.Add(userId);
-                    }
-                    else
-                    {
-                        _points.Add(new MigrationImportPoint(MemberLeftOut, MigrationPackage.GroupType, name, UserLabel(memberId), false));
-                    }
+                    Block(key, GroupKind, group.DisplayName, name, GroupNotCreatable, string.Empty);
+                    continue;
                 }
 
+                var members = Members(group, name, Array.Empty<string>());
                 var nickname = new string((_options.NamePrefix + group.MailNickname).Where(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.').ToArray());
                 var parameters = new JsonObject
                 {
@@ -651,6 +684,38 @@ public static class MigrationImport
                 _items.Add(new MigrationImportItem(key, GroupKind, group.DisplayName, name, MigrationImportAction.Create, $"{members.Count} member(s)"));
             }
         }
+
+        /// <summary>The target IDs of the members of a source group that are not among <paramref name="present"/>. A member that is not in the target gets a point.</summary>
+        private JsonArray Members(MigrationGroup group, string name, IEnumerable<string> present)
+        {
+            var have = present.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var members = new JsonArray();
+            foreach (var memberId in group.MemberIds)
+            {
+                if (!_users.TryGetValue(memberId, out var userId))
+                {
+                    _points.Add(new MigrationImportPoint(MemberLeftOut, MigrationPackage.GroupType, name, UserLabel(memberId), false));
+                }
+                else if (!have.Contains(userId))
+                {
+                    members.Add(userId);
+                }
+            }
+
+            return members;
+        }
+
+        /// <summary>
+        /// Microsoft Graph creates a Microsoft 365 group and a security group. A distribution list, a
+        /// mail-enabled security group and a dynamic group must be made in Exchange or by hand.
+        /// </summary>
+        private static bool CanCreate(MigrationGroup group)
+            => !group.GroupTypes.Contains("DynamicMembership", StringComparer.OrdinalIgnoreCase) &&
+               (group.GroupTypes.Contains("Unified", StringComparer.OrdinalIgnoreCase) || (!group.MailEnabled && group.SecurityEnabled));
+
+        /// <summary>True when an earlier run of this import created the object of the key with this ID.</summary>
+        private bool Created(string key, string id)
+            => _journal.Entries.TryGetValue(key, out var entry) && string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase);
 
         // ---- resource accounts ----
 
@@ -684,6 +749,15 @@ public static class MigrationImport
                     continue;
                 }
 
+                var ours = existing is not null && Created(key, existing.Id);
+                if (existing is not null && !string.IsNullOrWhiteSpace(existing.ConfigurationId) &&
+                    !_journal.Entries.Values.Any(entry => string.Equals(entry.Id, existing.ConfigurationId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    // Its link would fail at the end of the run, after everything else was created.
+                    Block(key, AccountKind, account.UserPrincipalName, upn, AccountInUse, existing.ConfigurationId);
+                    continue;
+                }
+
                 var wantsLicense = account.Licenses.Count > 0 || !string.IsNullOrEmpty(account.DirectoryError);
                 var hasLicense = sku is not null && user is not null && user.SkuIds.Contains(sku.SkuId, StringComparer.OrdinalIgnoreCase);
                 string? skuId = null;
@@ -700,17 +774,16 @@ public static class MigrationImport
                     }
                 }
 
+                // An account this import did not create keeps the usage location it has.
                 var usageLocation = string.IsNullOrWhiteSpace(account.UsageLocation) ||
-                                    (user is not null && string.Equals(user.UsageLocation, account.UsageLocation, StringComparison.OrdinalIgnoreCase))
+                                    (user is not null && string.Equals(user.UsageLocation, account.UsageLocation, StringComparison.OrdinalIgnoreCase)) ||
+                                    (existing is not null && !ours && !string.IsNullOrWhiteSpace(user?.UsageLocation))
                     ? null
                     : account.UsageLocation;
                 if (existing is not null)
                 {
                     _existing[key] = existing.Id;
-                    if (!_journal.Entries.TryGetValue(key, out var entry) || entry.Id != existing.Id)
-                    {
-                        _points.Add(new MigrationImportPoint(ExistingReused, MigrationPackage.ResourceAccountType, upn, string.Empty, false));
-                    }
+                    _existingAccounts[account.Id] = existing;
                 }
 
                 _accounts.Add(account.Id);
@@ -813,7 +886,7 @@ public static class MigrationImport
                         if (schedule.WeeklyHours.TryGetValue(day, out var ranges) && ranges.Count > 0)
                         {
                             parameters[day + "Hours"] = new JsonArray(ranges.Select(range => (JsonNode?)New(
-                                "New-CsOnlineTimeRange", new JsonObject { ["Start"] = range.Start, ["End"] = range.End })).ToArray());
+                                "New-CsOnlineTimeRange", new JsonObject { ["Start"] = range.Start, ["End"] = TimeOfDay(range.End) })).ToArray());
                         }
                     }
 
@@ -850,14 +923,15 @@ public static class MigrationImport
         {
             var key = QueueKind + ":" + queue.Id;
             var name = _options.Name(queue.Name);
-            if (!TakeName(key, QueueKind, queue.Name, name, _target.Queues))
+            var create = TakeName(key, QueueKind, queue.Name, name, _target.Queues);
+            if (!create && !_existing.ContainsKey(key))
             {
                 return;
             }
 
+            // New-CsCallQueue has no -Description: the package names the description as a setting that is not created again.
             const string type = MigrationPackage.CallQueueType;
             var p = new JsonObject { ["Name"] = name };
-            Set(p, "Description", queue.Description);
             Set(p, "RoutingMethod", queue.RoutingMethod);
             if (queue.AgentAlertTime is { } alert)
             {
@@ -904,10 +978,17 @@ public static class MigrationImport
             SetArray(p, "OboResourceAccountIds", queue.OboResourceAccountIds.Select(id => Account(id, type, name)));
             SetArray(p, "AuthorizedUsers", queue.AuthorizedUsers.Select(id => (JsonNode?)Value(User(id, type, name))));
             SetArray(p, "HideAuthorizedUsers", queue.HideAuthorizedUsers.Select(id => (JsonNode?)Value(User(id, type, name))));
-            AddCreate(key, QueueKind, name, New("New-CsCallQueue", p));
-            if (later.Count > 1)
+            if (create)
             {
-                _later.Add(new JsonObject { ["key"] = "update:" + key, ["kind"] = "update", ["name"] = name, ["create"] = New("Set-CsCallQueue", later) });
+                AddCreate(key, QueueKind, name, New("New-CsCallQueue", p));
+            }
+
+            // The exits to auto attendants and call queues are set when those exist. A queue an earlier run
+            // created still needs them when that run stopped before.
+            var update = "update:" + key;
+            if (later.Count > 1 && (create || !Created(update, _existing[key]!.GetValue<string>())))
+            {
+                _later.Add(new JsonObject { ["key"] = update, ["kind"] = "update", ["name"] = name, ["create"] = New("Set-CsCallQueue", later) });
             }
         }
 
@@ -1015,6 +1096,14 @@ public static class MigrationImport
 
             if (_attendants.Contains(sourceId))
             {
+                if (objectType == MigrationPackage.AutoAttendantType && !_attendantsPlanned.Contains(sourceId))
+                {
+                    // An auto attendant is created after those it sends calls to; one later in the order, or itself, closes a circle.
+                    var attendant = _document.AutoAttendants.First(item => string.Equals(item.Id, sourceId, StringComparison.OrdinalIgnoreCase));
+                    _points.Add(new MigrationImportPoint(AttendantCycle, objectType, objectName, _options.Name(attendant.Name), false));
+                    return null;
+                }
+
                 return Ref(AttendantKind + ":" + sourceId);
             }
 
@@ -1036,6 +1125,7 @@ public static class MigrationImport
                 if (email is null)
                 {
                     // Teams needs the e-mail target of a callback: without it the callback stays off.
+                    _points.Add(new MigrationImportPoint(CallbackOff, MigrationPackage.CallQueueType, name, string.Empty, false));
                     return;
                 }
             }
@@ -1074,25 +1164,18 @@ public static class MigrationImport
 
         // ---- auto attendants ----
 
-        /// <summary>The auto attendants in an order where each is created after those it sends calls to.</summary>
+        /// <summary>
+        /// The auto attendants in an order where each is created after those it sends calls to. When
+        /// they send calls to each other in a circle, the first by name goes first, and its calls to
+        /// those not created yet are left out with a point.
+        /// </summary>
         private IEnumerable<MigrationAutoAttendant> AttendantOrder()
         {
             var remaining = _document.AutoAttendants.OrderBy(attendant => attendant.Name, StringComparer.OrdinalIgnoreCase).ToList();
             var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             while (remaining.Count > 0)
             {
-                var next = remaining.FirstOrDefault(attendant => Dependencies(attendant).All(done.Contains));
-                if (next is null)
-                {
-                    foreach (var attendant in remaining)
-                    {
-                        Block(AttendantKind + ":" + attendant.Id, AttendantKind, attendant.Name, _options.Name(attendant.Name), AttendantCycle,
-                            string.Join(", ", remaining.Select(item => item.Name)));
-                    }
-
-                    yield break;
-                }
-
+                var next = remaining.FirstOrDefault(attendant => Dependencies(attendant).All(done.Contains)) ?? remaining[0];
                 remaining.Remove(next);
                 done.Add(next.Id);
                 yield return next;
@@ -1272,7 +1355,8 @@ public static class MigrationImport
             const string type = MigrationPackage.AutoAttendantType;
             JsonNode? id = target.Type switch
             {
-                "User" => Value(User(target.Id, type, name)),
+                // Voicemail is the personal voicemail of a user.
+                "User" or "Voicemail" => Value(User(target.Id, type, name)),
                 "ApplicationEndpoint" => Account(target.Id, type, name),
                 "ConfigurationEndpoint" => Configuration(target.Id, type, name),
                 "SharedVoicemail" => Group(target.Id, type, name),
@@ -1281,7 +1365,7 @@ public static class MigrationImport
             };
             if (id is null)
             {
-                if (target.Type is not ("User" or "ApplicationEndpoint" or "ConfigurationEndpoint" or "SharedVoicemail"))
+                if (target.Type is not ("User" or "Voicemail" or "ApplicationEndpoint" or "ConfigurationEndpoint" or "SharedVoicemail"))
                 {
                     _points.Add(new MigrationImportPoint(TargetLeftOut, type, name, target.Type + " " + target.Id, false));
                 }
@@ -1366,6 +1450,12 @@ public static class MigrationImport
 
             foreach (var accountId in accounts.Where(_accounts.Contains))
             {
+                if (_existingAccounts.TryGetValue(accountId, out var linked) && _existing[key] is { } configuration &&
+                    string.Equals(linked.ConfigurationId, configuration.GetValue<string>(), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 var account = _document.ResourceAccounts.First(item => string.Equals(item.Id, accountId, StringComparison.OrdinalIgnoreCase));
                 var step = new JsonObject
                 {
@@ -1470,6 +1560,9 @@ public static class MigrationImport
     }
 
     private static string TeamsDate(DateTime value) => value.ToString("d/M/yyyy H:mm", CultureInfo.InvariantCulture);
+
+    /// <summary>A time of day as [timespan] reads it: the package writes the end of the day as 24:00, which [timespan] refuses.</summary>
+    private static string TimeOfDay(string value) => value == "24:00" ? "1.00:00" : value;
 
     private static List<string> Clean(IEnumerable<string> values)
         => values.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
@@ -1579,7 +1672,14 @@ public static class MigrationImport
                     $pdSeen[$pdKey] = $true
                     $pdNew++
                     if ($pdWanted -contains ([string]$pdFound.UserPrincipalName).ToLowerInvariant()) {
-                        $pdAccounts += @([ordered]@{ upn = [string]$pdFound.UserPrincipalName; id = $pdKey; applicationId = [string]$pdFound.ApplicationId })
+                        # An account that serves nothing has no association: Teams answers "not found".
+                        $pdServes = ''
+                        try {
+                            $pdLink = @(Get-CsOnlineApplicationInstanceAssociation -Identity $pdKey -ErrorAction Stop) | Where-Object { $_ -and $_.ConfigurationId } | Select-Object -First 1
+                            if ($pdLink) { $pdServes = [string]$pdLink.ConfigurationId }
+                        }
+                        catch { if ("$_" -notmatch 'not found|does not exist|NotFound') { throw } }
+                        $pdAccounts += @([ordered]@{ upn = [string]$pdFound.UserPrincipalName; id = $pdKey; applicationId = [string]$pdFound.ApplicationId; configurationId = $pdServes })
                     }
                 }
                 if ($pdPage.Count -eq 100 -and $pdNew -eq 0) { throw 'Teams returned the same page of results again. The list cannot be read completely.' }
@@ -1590,7 +1690,10 @@ public static class MigrationImport
             foreach ($pdName in @(@($pdRequest.groups) | Where-Object { $_ })) {
                 $pdFilter = "displayName eq '" + ([string]$pdName).Replace("'", "''") + "'"
                 $pdIds = @(@(Get-MgGroup -Filter $pdFilter -All -Property 'Id,DisplayName' -ErrorAction Stop) | Where-Object { $_ -and $_.Id } | ForEach-Object { [string]$_.Id })
-                $pdGroups += @([ordered]@{ name = [string]$pdName; ids = @($pdIds) })
+                # The members tell which agents an earlier run of the import could not add.
+                $pdMembers = @()
+                if ($pdIds.Count -eq 1) { $pdMembers = @(@(Get-MgGroupMember -GroupId $pdIds[0] -All -ErrorAction Stop) | Where-Object { $_ -and $_.Id } | ForEach-Object { [string]$_.Id }) }
+                $pdGroups += @([ordered]@{ name = [string]$pdName; ids = @($pdIds); members = @($pdMembers) })
             }
 
             $pdAttendants = @()
@@ -1690,8 +1793,9 @@ public static class MigrationImport
             while ($true) {
                 try { & $pdAction; return }
                 catch {
+                    # Only an object that is not visible yet is worth a wait; any other error fails the step at once.
                     $pdTry++
-                    if ($pdTry -ge [int]$pdPlan.retries) { throw }
+                    if ($pdTry -ge [int]$pdPlan.retries -or "$_" -notmatch [string]$pdPlan.retryOn) { throw }
                     Start-Sleep -Seconds ([int]$pdPlan.retryDelaySeconds)
                 }
             }
@@ -1720,14 +1824,18 @@ public static class MigrationImport
             try {
                 switch ([string]$pdStep.kind) {
                     'group' {
-                        $pdArgs = @{}
-                        foreach ($pdParam in @($pdStep.params.PSObject.Properties)) { $pdArgs[$pdParam.Name] = $pdParam.Value }
-                        $pdGroup = New-MgGroup @pdArgs -ErrorAction Stop
-                        $pdMap[$pdKey] = [string]$pdGroup.Id
-                        Write-Host "$($pdStep.name) created successfully with ID: $($pdGroup.Id)"
-                        Write-Host "PDIMPORT_CREATED: $pdKey|$($pdGroup.Id)|$($pdStep.name)"
+                        # A group an earlier run created gets only the members that run could not add.
+                        if (-not $pdMap.ContainsKey($pdKey)) {
+                            $pdArgs = @{}
+                            foreach ($pdParam in @($pdStep.params.PSObject.Properties)) { $pdArgs[$pdParam.Name] = $pdParam.Value }
+                            $pdGroup = New-MgGroup @pdArgs -ErrorAction Stop
+                            $pdMap[$pdKey] = [string]$pdGroup.Id
+                            Write-Host "$($pdStep.name) created successfully with ID: $($pdGroup.Id)"
+                            Write-Host "PDIMPORT_CREATED: $pdKey|$($pdGroup.Id)|$($pdStep.name)"
+                        }
+                        $pdGroupId = $pdMap[$pdKey]
                         foreach ($pdMember in @(@($pdStep.members) | Where-Object { $_ })) {
-                            New-MgGroupMember -GroupId ([string]$pdGroup.Id) -DirectoryObjectId ([string]$pdMember) -ErrorAction Stop
+                            & $pdRetry { New-MgGroupMember -GroupId $pdGroupId -DirectoryObjectId ([string]$pdMember) -ErrorAction Stop }
                         }
                     }
                     'account' {
@@ -1758,18 +1866,19 @@ public static class MigrationImport
                     'link' {
                         $pdAccountId = & $pdEval $pdStep.account
                         $pdConfiguration = & $pdEval $pdStep.configuration
-                        $pdNow = @(Get-CsOnlineApplicationInstanceAssociation -Identity $pdAccountId -ErrorAction SilentlyContinue) | Where-Object { $_ -and $_.ConfigurationId } | Select-Object -First 1
+                        $pdNow = $null
+                        try { $pdNow = @(Get-CsOnlineApplicationInstanceAssociation -Identity $pdAccountId -ErrorAction Stop) | Where-Object { $_ -and $_.ConfigurationId } | Select-Object -First 1 }
+                        catch { if ("$_" -notmatch 'not found|does not exist|NotFound') { throw } }
                         if ($pdNow -and [string]$pdNow.ConfigurationId -ne [string]$pdConfiguration) { throw "The resource account already serves the object $($pdNow.ConfigurationId)." }
                         if (-not $pdNow) {
                             $pdLinkArgs = @{ Identities = @($pdAccountId); ConfigurationId = $pdConfiguration; ConfigurationType = [string]$pdStep.configurationType }
                             if ($pdStep.callPriority) { $pdLinkArgs['CallPriority'] = [int]$pdStep.callPriority }
                             & $pdRetry { New-CsOnlineApplicationInstanceAssociation @pdLinkArgs -ErrorAction Stop | Out-Null }
                         }
-                        Write-Host "PDIMPORT_DONE: $pdKey"
                     }
                     'update' {
                         & $pdEval $pdStep.create | Out-Null
-                        Write-Host "PDIMPORT_DONE: $pdKey"
+                        Write-Host "PDIMPORT_DONE: $pdKey|$(& $pdEval $pdStep.create.params.Identity)|$($pdStep.name)"
                     }
                     default {
                         $pdResult = & $pdEval $pdStep.create

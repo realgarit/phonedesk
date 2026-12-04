@@ -124,16 +124,16 @@ namespace PhoneDesk.Tests
                     new MigrationAutoAttendant
                     {
                         Id = main, Name = "Contoso Hauptnummer", LanguageId = "de-CH", TimeZoneId = "W. Europe Standard Time",
-                        DefaultCallFlow = new MigrationCallFlow { Id = "f1", Name = "Default", Menu = new MigrationMenu { Options = new[] { new MigrationMenuOption { Action = "TransferCallToTarget", DtmfResponse = "Tone1", CallTarget = Target(support, "ConfigurationEndpoint") }, new MigrationMenuOption { Action = "TransferCallToTarget", DtmfResponse = "Tone2", CallTarget = Target("b9000000-0000-4000-8000-000000000009", "User") } } } },
+                        DefaultCallFlow = new MigrationCallFlow { Id = "f1", Name = "Default", Menu = new MigrationMenu { Options = new[] { new MigrationMenuOption { Action = "TransferCallToTarget", DtmfResponse = "Tone1", CallTarget = Target(support, "ConfigurationEndpoint") }, new MigrationMenuOption { Action = "TransferCallToTarget", DtmfResponse = "Tone2", CallTarget = Target("b9000000-0000-4000-8000-000000000009", "User") }, new MigrationMenuOption { Action = "TransferCallToTarget", DtmfResponse = "Tone3", CallTarget = Target("a2000000-0000-4000-8000-000000000002", "ConfigurationEndpoint") } } } },
                         CallFlows = new[] { new MigrationCallFlow { Id = "f2", Name = "Geschlossen" } },
                         CallHandlingAssociations = new[] { new MigrationCallHandlingAssociation { Type = "AfterHours", ScheduleId = "51000000-0000-4000-8000-000000000001", CallFlowId = "f2" } },
                         ResourceAccountIds = new[] { "e1000000-0000-4000-8000-000000000001" }
                     },
-                    new MigrationAutoAttendant { Id = "a2000000-0000-4000-8000-000000000002", Name = "Contoso Nachtschaltung", DefaultCallFlow = new MigrationCallFlow { Id = "f3", Name = "Default" } }
+                    new MigrationAutoAttendant { Id = "a2000000-0000-4000-8000-000000000002", Name = "Contoso Nachtschaltung", DefaultCallFlow = new MigrationCallFlow { Id = "f3", Name = "Default", Menu = new MigrationMenu { Options = new[] { new MigrationMenuOption { Action = "TransferCallToTarget", DtmfResponse = "Automatic", CallTarget = Target(main, "ConfigurationEndpoint") } } } } }
                 },
                 CallQueues = new[]
                 {
-                    new MigrationCallQueue { Id = support, Name = "Contoso Support", DistributionLists = new[] { "d1000000-0000-4000-8000-000000000001" }, ResourceAccountIds = new[] { "e2000000-0000-4000-8000-000000000002" } },
+                    new MigrationCallQueue { Id = support, Name = "Contoso Support", DistributionLists = new[] { "d1000000-0000-4000-8000-000000000001" }, ResourceAccountIds = new[] { "e2000000-0000-4000-8000-000000000002" }, Callback = new MigrationCallback { Enabled = true, EmailNotificationTarget = new MigrationQueueTarget { Id = "d9000000-0000-4000-8000-000000000009", Type = "Group" } } },
                     new MigrationCallQueue { Id = sales, Name = "Contoso Verkauf Innendienst Zürich und Ostschweiz" }
                 },
                 ResourceAccounts = new[]
@@ -142,7 +142,9 @@ namespace PhoneDesk.Tests
                     new MigrationResourceAccount { Id = "e2000000-0000-4000-8000-000000000002", UserPrincipalName = "racq-contoso-support@contoso.com", DisplayName = "Contoso Support", ApplicationId = MigrationPackage.CallQueueApplicationId, UsageLocation = "CH", Licenses = new[] { new MigrationLicense("sku", MigrationImport.PhoneSystemSku) } }
                 },
                 Schedules = new[] { new MigrationSchedule { Id = "51000000-0000-4000-8000-000000000001", Name = "Contoso Öffnungszeiten", Type = "WeeklyRecurrence" } },
-                Groups = new[] { new MigrationGroup { Id = "d1000000-0000-4000-8000-000000000001", Found = true, DisplayName = "Contoso Support Team", MailNickname = "support", MemberIds = new[] { "b1000000-0000-4000-8000-000000000001" } } },
+                Groups = new[] { new MigrationGroup { Id = "d1000000-0000-4000-8000-000000000001", Found = true, DisplayName = "Contoso Support Team", MailNickname = "support", GroupTypes = new[] { "Unified" }, MailEnabled = true, MemberIds = new[] { "b1000000-0000-4000-8000-000000000001" } } }
+                    .Concat(blocked ? new[] { new MigrationGroup { Id = "d4000000-0000-4000-8000-000000000004", Found = true, DisplayName = "Contoso Verkauf Verteiler", MailNickname = "verkauf", MailEnabled = true } } : Array.Empty<MigrationGroup>())
+                    .ToArray(),
                 Users = new[]
                 {
                     new MigrationUser { Id = "b1000000-0000-4000-8000-000000000001", Found = true, UserPrincipalName = "anna.muster@contoso.com" },

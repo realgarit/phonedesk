@@ -102,6 +102,7 @@ internal static class ServiceRegistration
         services.AddSingleton<HolidayBackupWriter>();
         services.AddSingleton<AudioUploadLog>();
         services.AddSingleton<MigrationExportState>();
+        services.AddSingleton<MigrationImportState>();
 
         return services;
     }

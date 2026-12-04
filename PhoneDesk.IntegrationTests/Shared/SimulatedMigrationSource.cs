@@ -48,7 +48,7 @@ public static class SimulatedMigrationSource
     public const string ExpectedPackage =
         "source=0a000000-0000-4000-8000-000000000001|Contoso AG|contoso.com,contoso.onmicrosoft.com; module=8.1.0; " +
         "attendants=Main AA[flows=3,links=AfterHours+Holiday,accounts=1,targets=ApplicationEndpoint+User+ExternalPstn+SharedVoicemail+Operator],Night AA[flows=1,links=,accounts=0,targets=ConfigurationEndpoint]; " +
-        "queues=Channel CQ[groups=0,users=0,accounts=0,overflow=DisconnectWithBusy,timeout=Disconnect,noAgent=QueueCall],Support CQ[groups=1,users=1,accounts=1,overflow=Forward,timeout=SharedVoicemail,noAgent=Forward]; " +
+        "queues=Channel CQ[groups=0,users=0,accounts=0,overflow=DisconnectWithBusy,timeout=Forward,noAgent=Queue],Support CQ[groups=1,users=1,accounts=1,overflow=Forward,timeout=SharedVoicemail,noAgent=Forward]; " +
         "accounts=raaa-main@contoso.com[+41441110000|DirectRouting|CH|1],racq-support@contoso.com[||CH|1],spare@contoso.com[||DE|0]; " +
         "schedules=After Hours[WeeklyRecurrence|Monday=08:00-12:00,13:00-17:00|Tuesday=08:00-24:00],Christmas 2026[Fixed|2026-12-25T00:00:00..2026-12-26T00:00:00]; " +
         "groups=[missing d9000000-0000-4000-8000-000000000009],Support Team[members=3],Voicemail Box[members=0]; " +
@@ -254,8 +254,8 @@ public static class SimulatedMigrationSource
                 DistributionLists = @(); Users = @(); Agents = @(); ChannelId = '19:channel@thread.tacv2'; ChannelUserObjectId = $null
                 WelcomeTextToSpeechPrompt = 'Welcome'; WelcomeMusicResourceId = $null; WelcomeMusicFileName = $null; UseDefaultMusicOnHold = $true
                 OverflowThreshold = [int16]50; OverflowAction = 'DisconnectWithBusy'; OverflowActionTarget = $null
-                TimeoutThreshold = [int16]1200; TimeoutAction = 'Disconnect'; TimeoutActionTarget = $null
-                NoAgentAction = 'QueueCall'; NoAgentActionTarget = $null; NoAgentApplyTo = 'AllCalls'
+                TimeoutThreshold = [int16]1200; TimeoutAction = 'Forward'; TimeoutActionTarget = [pscustomobject]@{ Id = 'a1000000-0000-4000-8000-000000000001'; Type = 'ConfigurationEndpoint' }
+                NoAgentAction = 'Queue'; NoAgentActionTarget = $null; NoAgentApplyTo = 'AllCalls'
                 OboResourceAccountIds = @(); ApplicationInstances = @(); AuthorizedUsers = @(); HideAuthorizedUsers = @(); IsCallbackEnabled = $null
             })
         function global:Get-CsCallQueue { [CmdletBinding()] param($Identity, $NameFilter, $First, $Skip)

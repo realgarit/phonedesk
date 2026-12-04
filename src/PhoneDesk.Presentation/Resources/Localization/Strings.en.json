@@ -1609,6 +1609,7 @@
   "MigrationPointCreatedEarlier": "An earlier run of this import created this object as {detail}. It is used under that name.",
   "MigrationPointAccountInUse": "The resource account serves the object {detail} in the target tenant. Remove that link, or map the sign-in name to another domain.",
   "MigrationPointAccountLeftOut": "The resource account is no auto attendant's or call queue's own account and is left out. {reason} Create it by hand if it is needed.",
+  "MigrationPointCreatedAfterError": "An earlier run of this import reported an error while it created this object, and the object appeared afterwards. It is used: check it in Teams.",
   "MigrationPointOtherApplication": "It belongs to the application {detail}, which is not part of the phone system.",
   "MigrationPointGroupNotCreatable": "Microsoft Graph cannot create a distribution list, a mail-enabled security group or a dynamic group. Create the group by hand, then check again: the import uses it by name.",
   "MigrationImportConfirm": "{steps} steps run. They create {create} objects and add members, licenses, settings and associations, also to the {reuse} objects that exist. Users are not created and phone numbers are not copied. Continue?",

@@ -194,6 +194,20 @@ namespace PhoneDesk.Tests
                 record.Outcome == AuditOutcome.Failure && record.ErrorDetail == "runspace broke")), Times.Once);
         }
 
+        [Theory]
+        [InlineData("CALLQUEUE:", "Support | Zurich|id-1|Attendant|30", "Support | Zurich", "id-1", "Attendant", "30")]
+        [InlineData("AUTOATTENDANT:", "Main | Zurich|id-2|de-DE|UTC", "Main | Zurich", "id-2", "de-DE", "UTC")]
+        [InlineData("RESOURCEACCOUNT:", "Main | Zurich|ra@contoso.com|id-3|CH", "Main | Zurich", "ra@contoso.com", "id-3", "CH")]
+        [InlineData("GROUP:", "Support | Zurich|0b1c2d3e-0000-4000-8000-000000000001|support|Agents | first level", "Support | Zurich", "0b1c2d3e-0000-4000-8000-000000000001", "support", "Agents | first level")]
+        [InlineData("GROUP:", "Support|0b1c2d3e-0000-4000-8000-000000000001|support|Agents | first level", "Support", "0b1c2d3e-0000-4000-8000-000000000001", "support", "Agents | first level")]
+        [InlineData("CALLQUEUE:", " cq-a | id-1 | Attendant | 30", "cq-a", "id-1", "Attendant", "30")]
+        public void OutputParser_KeepsAPipeInTheNameOfAListRow(string marker, string payload, string name, string id, string third, string fourth)
+        {
+            // A name such as "Support | Zurich" put "Zurich" in the identity column of the list pages,
+            // whose buttons act on the selected row.
+            Assert.Equal(new[] { name, id, third, fourth }, TenantOutputParser.SplitListRow(marker, payload));
+        }
+
         [Fact]
         public void OutputParser_ReadsTheMarkerLinesOfTheFrozenScripts()
         {

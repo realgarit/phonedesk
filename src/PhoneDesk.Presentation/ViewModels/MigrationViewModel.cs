@@ -623,6 +623,8 @@ namespace PhoneDesk.ViewModels
             MigrationImport.AccountKind => MigrationPackage.ResourceAccountType,
             MigrationImport.GroupKind => MigrationPackage.GroupType,
             MigrationImport.AudioKind => MigrationPackage.AudioFileType,
+            MigrationImport.SettingsKind => MigrationPackage.AutoAttendantType,
+            MigrationImport.CallerIdKind or "update" => MigrationPackage.CallQueueType,
             _ => kind
         };
 
@@ -646,6 +648,7 @@ namespace PhoneDesk.ViewModels
                 MigrationImport.AttendantCycle => UiTextKey.MigrationPointAttendantCycle,
                 MigrationImport.CallbackOff => UiTextKey.MigrationPointCallbackOff,
                 MigrationImport.CreatedEarlier => UiTextKey.MigrationPointCreatedEarlier,
+                MigrationImport.CreatedAfterError => UiTextKey.MigrationPointCreatedAfterError,
                 MigrationImport.OtherApplication => UiTextKey.MigrationPointOtherApplication,
                 MigrationImport.NameTaken => UiTextKey.MigrationPointNameTaken,
                 MigrationImport.AccountTaken => UiTextKey.MigrationPointAccountTaken,

@@ -272,7 +272,7 @@ What a person must decide is in `openPoints`, in the tool result and in the pack
 | `userNotFound`, `groupNotFound` | A user or group that an object names does not exist. It is left out. |
 | `audioNotDownloaded` | An audio file could not be downloaded. The objects that use it are created without it. |
 | `channelAgents` | A call queue takes its agents from a Teams channel. A voice-enabled channel is not created. |
-| `settingsNotMigrated` | An object has settings that this version does not create again, for example a recording template. |
+| `settingsNotMigrated` | An object has settings that this version does not create again, for example a recording template. A setting that holds `None`, the default of an enum setting, is not named; a free-text setting (its name holds `Text`) is named also when its text is `None`. |
 | `targetNotInPackage` | Calls go to an object that is not in the package. |
 | `resourceAccountUnused` | A resource account serves no auto attendant and no call queue. |
 | `resourceAccountDetailsNotRead` | A resource account was not found in the directory, so its usage location and licenses are not known. |
@@ -333,14 +333,22 @@ What the import does:
   not make it again; two such objects record nothing. A name whose search found nothing is not
   searched again later in the run, and the waits of all searches together are at most one minute.
   When every failed step made its object this way, the result says so: check those objects in
-  Teams, nothing is left to run.
+  Teams, nothing is left to run (`session_status` shows `completeCheckInTeams`). A step that made
+  a resource account or group and then failed at a license, usage location or member is still to
+  do, and the next run does it.
+- When the search after a failed create finds nothing, the journal keeps the name the step used.
+  When Teams shows the object later, the next comparison uses the only object of that name, with
+  the point `createdAfterError`, as long as no other failed create of the import used the name and
+  no object of the journal has its ID; otherwise the name is taken and blocks.
 - Two objects of the package with one name (such as two "After Hours Schedule") are both created.
   When an earlier run made only one of them, the next run creates the other: the name is held by
   the import itself.
 - A resource account that is no auto attendant's or call queue's own account is created too: the
   caller-ID account of a queue, and an auto attendant or call queue account that serves nothing.
   The caller ID is set after the queue exists, in its own step, so a caller ID that Teams does not
-  take yet fails only that step. Such an account never blocks the import: when it cannot be
+  take yet, or an account whose create failed, holds back only that step and not the queue's exits.
+  A caller ID that becomes possible later (a domain map given, the account created) is set by the
+  next run. Such an account never blocks the import: when it cannot be
   created it is left out with the point `accountLeftOut`, and its queue is created without that
   caller ID. Accounts of other applications are left out with the same point. The own accounts
   get the free licenses first, then the caller-ID accounts.
@@ -371,6 +379,7 @@ Open points of the comparison:
 | `licenseMissing` | No free license for a resource account. Assign it by hand. |
 | `accountLeftOut` | A caller-ID account, an account that serves nothing or one of another application is not created. The detail is the reason and its value, for example `domainMissing:contoso.com` or `otherApplication:<application ID>`. |
 | `createdEarlier` | An earlier run created the object under the name in the point. It is used under that name. |
+| `createdAfterError` | An earlier run reported an error while it created the object, and the object appeared afterwards. It is used; check it in Teams. |
 | `nameTaken`, `accountTaken`, `accountInUse`, `domainMissing`, `groupAmbiguous`, `groupNotCreatable`, `scheduleType` | Blocked: the import does not run until these are fixed. |
 
 The desktop app has the same import on the **Migration** page: **Import a package**, then the
@@ -662,6 +671,14 @@ its agent list some time after users are set). A backup written by 3.44.0 or ear
 the agents Teams listed, so a comparison with such a backup can show agents that nobody added. The
 health rule "call queue without agents" counts the same agents: a queue with users set is not
 reported, also when Teams has not listed them yet.
+
+The scripts write each object as one line of fields separated by `|`, and a name can hold a `|` too
+("Support | Zurich"). A snapshot and the list tools find where a name ends from the other fields
+(an ID, a fixed number of fields after the name, an auto attendant name read before). One case has
+no sure answer: when one auto attendant's name is another's followed by `|` and more ("A" and
+"A|B"), a call flow or menu row is given to the auto attendant whose call flow it names, else to the
+longer name; and a call flow whose menu name holds a `|` and differs from the call flow name can be
+split at the wrong `|`.
 
 The desktop Tenant Report is not a separate tool. `tenant_details` returns the same data in
 structured form, and the AI client writes the report in the language and layout you ask for.

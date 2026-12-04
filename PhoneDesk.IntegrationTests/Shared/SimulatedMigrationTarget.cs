@@ -133,7 +133,10 @@ public static class SimulatedMigrationTarget
     /// <c>$global:simFailScheduleAfterCreate</c> (the name of a call queue or schedule that is created
     /// and then throws), <c>$global:simNoIdAttendant</c> (the name of an auto attendant whose create
     /// answers without an ID), <c>$global:simTwinAttendant</c> (the name of an auto attendant whose
-    /// create makes two objects of the name and then throws) and <c>$global:simFailSetAttendant</c>
+    /// create makes two objects of the name and then throws), <c>$global:simHiddenAttendants</c> (the
+    /// names of auto attendants whose create makes the object and throws, and which no read shows until
+    /// <c>$global:simRevealLate</c> is set), <c>$global:simFailAccount</c> (the sign-in name of a
+    /// resource account whose create fails) and <c>$global:simFailSetAttendant</c>
     /// (the next Set-CsAutoAttendant fails once). A <see cref="CancellationTokenSource"/> in
     /// <c>Process["Cancel"]</c> is cancelled when the first auto attendant is created.
     /// </summary>
@@ -174,6 +177,9 @@ public static class SimulatedMigrationTarget
         $global:simOtherSkuConsumed = 10
         $global:simGraphLag = $false
         $global:simFailUpdate = $false
+        $global:simHiddenAttendants = @()
+        $global:simRevealLate = $false
+        $global:simFailAccount = ''
 
         function global:Get-CsTenant { [CmdletBinding()] param()
             [pscustomobject]@{ TenantId = $global:simTargetTenant; DisplayName = 'Fabrikam AG'; VerifiedDomains = @([pscustomobject]@{ Name = 'fabrikam.onmicrosoft.com' }, [pscustomobject]@{ Name = 'fabrikam.com' }) }
@@ -214,12 +220,14 @@ public static class SimulatedMigrationTarget
             $global:simAccounts
         }
         function global:Get-CsAutoAttendant { [CmdletBinding()] param([string]$Identity, [string]$NameFilter, [uint32]$First, [uint32]$Skip)
+            # Teams shows a new auto attendant to a read only after some time.
+            $pdVisible = @($global:simAttendants | Where-Object { $global:simRevealLate -or -not $_.Hidden })
             if ($Identity) {
-                $pdFound = @($global:simAttendants | Where-Object { $_.Identity -eq $Identity })
+                $pdFound = @($pdVisible | Where-Object { $_.Identity -eq $Identity })
                 if ($pdFound.Count -eq 0) { throw "The auto attendant $Identity does not exist." }
                 return $pdFound[0]
             }
-            @($global:simAttendants | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
+            @($pdVisible | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
         }
         function global:Get-CsCallQueue { [CmdletBinding()] param([string]$Identity, [string]$NameFilter, [int]$First, [int]$Skip)
             @($global:simQueues | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
@@ -241,6 +249,7 @@ public static class SimulatedMigrationTarget
         }
         function global:New-CsOnlineApplicationInstance { [CmdletBinding()] param([string]$UserPrincipalName, [Nullable[guid]]$ApplicationId, [string]$DisplayName)
             if ($global:simAccounts | Where-Object { $_.UserPrincipalName -eq $UserPrincipalName }) { throw "The user principal name $UserPrincipalName is in use." }
+            if ($UserPrincipalName -eq $global:simFailAccount) { throw "Simulated failure: the account $UserPrincipalName cannot be created now." }
             $pdId = & $global:simNewId '77'
             $global:simAccounts += @([pscustomobject]@{ ObjectId = $pdId; UserPrincipalName = $UserPrincipalName; ApplicationId = [string]$ApplicationId; DisplayName = $DisplayName })
             $global:simNames[$pdId] = $UserPrincipalName
@@ -365,8 +374,10 @@ public static class SimulatedMigrationTarget
             if ($InclusionScope) { $pdParts += 'include ' + (Get-SimPart $InclusionScope) }
             if ($ExclusionScope) { $pdParts += 'exclude ' + (Get-SimPart $ExclusionScope) }
             if ($AuthorizedUsers) { $pdParts += 'authorized=' + (Get-SimName $AuthorizedUsers) }
-            $global:simAttendants += @([pscustomobject]@{ Identity = $pdId; Name = $Name; Detail = ($pdParts -join ' | '); UserNameExtension = 'None' })
+            $pdHidden = $Name -in $global:simHiddenAttendants
+            $global:simAttendants += @([pscustomobject]@{ Identity = $pdId; Name = $Name; Detail = ($pdParts -join ' | '); UserNameExtension = 'None'; Hidden = $pdHidden })
             $global:simNames[$pdId] = $Name
+            if ($pdHidden) { throw 'Simulated failure: the service is not available.' }
             if ($Name -eq $global:simTwinAttendant) {
                 $pdTwin = & $global:simNewId '7b'
                 $global:simAttendants += @([pscustomobject]@{ Identity = $pdTwin; Name = $Name; Detail = 'twin'; UserNameExtension = 'None' })

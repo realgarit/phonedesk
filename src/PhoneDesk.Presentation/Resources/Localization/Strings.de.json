@@ -1609,6 +1609,7 @@
   "MigrationPointCreatedEarlier": "Ein früherer Lauf dieses Imports hat dieses Objekt als {detail} erstellt. Es wird unter diesem Namen verwendet.",
   "MigrationPointAccountInUse": "Das Ressourcenkonto dient im Zielmandanten dem Objekt {detail}. Entfernen Sie diese Verknüpfung oder ordnen Sie den Anmeldenamen einer anderen Domäne zu.",
   "MigrationPointAccountLeftOut": "Das Ressourcenkonto ist nicht das eigene Konto einer automatischen Telefonzentrale oder Anrufwarteschlange und wird ausgelassen. {reason} Erstellen Sie es von Hand, wenn es gebraucht wird.",
+  "MigrationPointCreatedAfterError": "Ein früherer Lauf dieses Imports meldete beim Erstellen dieses Objekts einen Fehler, und das Objekt erschien danach. Es wird verwendet: Prüfen Sie es in Teams.",
   "MigrationPointOtherApplication": "Es gehört zur Anwendung {detail}, die nicht Teil des Telefonsystems ist.",
   "MigrationPointGroupNotCreatable": "Microsoft Graph kann keine Verteilerliste, keine E-Mail-aktivierte Sicherheitsgruppe und keine dynamische Gruppe erstellen. Erstellen Sie die Gruppe von Hand und prüfen Sie dann erneut: Der Import verwendet sie über ihren Namen.",
   "MigrationImportConfirm": "{steps} Schritte laufen. Sie erstellen {create} Objekte und ergänzen Mitglieder, Lizenzen, Einstellungen und Zuordnungen, auch bei den {reuse} vorhandenen Objekten. Benutzer werden nicht erstellt und Rufnummern nicht kopiert. Fortfahren?",

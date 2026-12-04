@@ -605,7 +605,8 @@ namespace PhoneDesk.ViewModels
                 }
                 else if (line.StartsWith("DOCDATA_AA_MENU:"))
                 {
-                    var p = TenantDocumentationSnapshotParser.SplitMenuOptionRow(line.Substring(16), aaList.Select(item => item.Name).ToArray());
+                    var p = TenantDocumentationSnapshotParser.SplitMenuOptionRow(
+                        line.Substring(16), aaList.Select(item => item.Name).ToArray(), callFlows.Select(item => (item.AaName, item.FlowName)).ToArray());
                     if (p.Length >= 5)
                         menuOptions.Add(new MenuOption(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim()));
                 }

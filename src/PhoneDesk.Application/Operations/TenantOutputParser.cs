@@ -137,12 +137,47 @@ public static class TenantOutputParser
                 continue;
             }
 
-            var parts = line[marker.Length..].Split('|');
+            var parts = SplitListRow(marker, line[marker.Length..]);
             if (parts.Length >= 4)
             {
-                yield return parts.Select(part => part.Trim()).ToArray();
+                yield return parts;
             }
         }
+    }
+
+    /// <summary>
+    /// Splits a list row into its four trimmed fields. The name comes first and can hold a '|', such as
+    /// "Support | Zurich". In an auto attendant, call queue and resource account row no other field
+    /// can hold one, so the extra parts belong to the name. A group row also ends with a free-text
+    /// description: its ID is a GUID, which marks where the name ends.
+    /// </summary>
+    public static string[] SplitListRow(string marker, string payload)
+    {
+        var raw = (payload ?? string.Empty).Split('|');
+        if (raw.Length <= 4)
+        {
+            return raw.Select(part => part.Trim()).ToArray();
+        }
+
+        if (string.Equals(marker, "GROUP:", StringComparison.Ordinal))
+        {
+            for (var index = 1; index + 2 < raw.Length; index++)
+            {
+                if (Guid.TryParse(raw[index].Trim(), out _))
+                {
+                    return new[]
+                    {
+                        string.Join('|', raw[..index]).Trim(),
+                        raw[index].Trim(),
+                        raw[index + 1].Trim(),
+                        string.Join('|', raw[(index + 2)..]).Trim()
+                    };
+                }
+            }
+        }
+
+        var extra = raw.Length - 4;
+        return new[] { string.Join('|', raw[..(extra + 1)]) }.Concat(raw[(extra + 1)..]).Select(part => part.Trim()).ToArray();
     }
 
     private static string[] Lines(string? output)

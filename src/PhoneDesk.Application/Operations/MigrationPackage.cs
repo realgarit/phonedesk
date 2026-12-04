@@ -819,11 +819,13 @@ public static class MigrationPackage
     /// <summary>
     /// The settings that hold a value other than their default. The export of 3.44.0 also wrote
     /// the enum default "None" (for example MainlineAttendantAgentVoiceId), which is not a setting
-    /// that needs a person.
+    /// that needs a person. Of the leftover settings only those whose names contain "Text" hold a
+    /// typed text, and there "None" is what was typed.
     /// </summary>
     private static IEnumerable<string> SetKeys(IReadOnlyDictionary<string, string> settings)
         => settings.Where(setting => !string.IsNullOrWhiteSpace(setting.Value) &&
-                                     !string.Equals(setting.Value.Trim(), "None", StringComparison.OrdinalIgnoreCase) &&
+                                     (!string.Equals(setting.Value.Trim(), "None", StringComparison.OrdinalIgnoreCase) ||
+                                      setting.Key.Contains("Text", StringComparison.Ordinal)) &&
                                      !string.Equals(setting.Value.Trim(), "False", StringComparison.OrdinalIgnoreCase))
             .Select(setting => setting.Key);
 

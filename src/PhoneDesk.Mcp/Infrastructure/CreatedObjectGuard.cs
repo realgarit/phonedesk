@@ -133,6 +133,21 @@ internal sealed class CreatedObjectGuard
 
         if (!string.IsNullOrWhiteSpace(knownId))
         {
+            // The ledger holds one ID per name. When it holds another ID already, a second object of the
+            // name was made (two package objects of one name): the first keeps its entry while it exists,
+            // so it can still be confirmed as this server's own; the second is not named by the ledger.
+            var recorded = _ledger.Find(_tenant.TenantId, type, name)?.ObjectId;
+            if (!string.IsNullOrWhiteSpace(recorded) && !SameName(recorded, knownId) &&
+                await StillExistsAsync(type, name, recorded, cancellationToken))
+            {
+                lock (_awaitingObjectId)
+                {
+                    _awaitingObjectId.Remove(Pending(type, name));
+                }
+
+                return;
+            }
+
             TryStoreObjectId(type, name, new[] { knownId });
             return;
         }
@@ -262,6 +277,19 @@ internal sealed class CreatedObjectGuard
             throw new InvalidOperationException(
                 $"The object named '{key}' in the tenant is not the one this server created: it has a different object ID. " +
                 "The created object no longer exists. Nothing is deleted.");
+        }
+    }
+
+    /// <summary>True when the tenant still has an object of the name with this ID; also when the tenant cannot be read.</summary>
+    private async Task<bool> StillExistsAsync(TenantObjectType type, string key, string objectId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await FindObjectIdsAsync(type, key, cancellationToken)).Any(id => SameName(id, objectId));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException)
+        {
+            return true;
         }
     }
 

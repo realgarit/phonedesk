@@ -188,6 +188,40 @@ public sealed class TenantDocumentationSnapshotParserTests
         Assert.Equal((main, "ben@contoso.example"), (Assert.Single(snapshot.AutoAttendantOperators).AutoAttendantIdentity, snapshot.AutoAttendantOperators[0].TargetId));
     }
 
+    [Fact]
+    public void ParseGivesAMenuRowToTheAutoAttendantWhoseCallFlowItNames()
+    {
+        // Auto attendants "A" and "A|B": a menu row of "A" with call flow "B|C" also starts with "A|B".
+        const string first = "a1000000-0000-4000-8000-000000000001";
+        const string second = "a2000000-0000-4000-8000-000000000002";
+        var raw = CreateRawData() with
+        {
+            AutoAttendants =
+                "DOCDATA_AA_START\n" +
+                $"DOCDATA_AA: A|{first}|de-CH|UTC|Female|A Default\n" +
+                "DOCDATA_AA_MENU: A|DefaultCallFlow|1|DisconnectCall|\n" +
+                "DOCDATA_AA_CF: A|B|C|B|C\n" +
+                "DOCDATA_AA_MENU: A|B|C|Automatic|DisconnectCall|\n" +
+                $"DOCDATA_AA: A|B|{second}|en-US|UTC|Male|Night\n" +
+                "DOCDATA_AA_MENU: A|B|DefaultCallFlow|Automatic|DisconnectCall|\n" +
+                "DOCDATA_AA_END"
+        };
+
+        var snapshot = _parser.Parse(raw);
+
+        var flow = Assert.Single(snapshot.AutoAttendantCallFlows);
+        Assert.Equal((first, "B|C", "B|C"), (flow.AutoAttendantIdentity, flow.FlowName, flow.MenuName));
+        Assert.Equal(
+            new[] { (first, "B|C", "Automatic"), (first, "DefaultCallFlow", "1"), (second, "DefaultCallFlow", "Automatic") },
+            snapshot.AutoAttendantMenuOptions.Select(item => (item.AutoAttendantIdentity ?? string.Empty, item.FlowName, item.Key)).Order());
+    }
+
+    [Fact]
+    public void SplitMenuOptionRowTakesTheLongestName_WhenNoKnownCallFlowDecides()
+        => Assert.Equal(
+            new[] { "A|B", "C", "1", "DisconnectCall", "" },
+            TenantDocumentationSnapshotParser.SplitMenuOptionRow("A|B|C|1|DisconnectCall|", new[] { "A", "A|B" }));
+
     [Theory]
     [InlineData("Night | Zurich|Closed | weekend|Closed menu", "Closed | weekend", "Closed menu")]
     [InlineData("Night | Zurich|Closed | weekend|Closed | weekend", "Closed | weekend", "Closed | weekend")]

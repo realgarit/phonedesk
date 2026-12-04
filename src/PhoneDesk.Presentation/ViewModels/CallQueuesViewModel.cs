@@ -1090,7 +1090,7 @@ namespace PhoneDesk.ViewModels
             {
                 if (line.StartsWith("RESOURCEACCOUNT:") && line.Length > 16)
                 {
-                    var accountData = line.Substring(16).Split('|');
+                    var accountData = PhoneDesk.Operations.TenantOutputParser.SplitListRow("RESOURCEACCOUNT:", line.Substring(16));
                     if (accountData.Length >= 4)
                     {
                         var account = new ResourceAccount(
@@ -1114,7 +1114,7 @@ namespace PhoneDesk.ViewModels
             {
                 if (line.StartsWith("CALLQUEUE:") && line.Length > 10)
                 {
-                    var queueData = line.Substring(10).Split('|');
+                    var queueData = PhoneDesk.Operations.TenantOutputParser.SplitListRow("CALLQUEUE:", line.Substring(10));
                     if (queueData.Length >= 4)
                     {
                         var queue = new CallQueue(

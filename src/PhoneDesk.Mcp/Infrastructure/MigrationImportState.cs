@@ -61,7 +61,7 @@ internal sealed class MigrationImportState
 
             return new
             {
-                state = _endedUtc is null ? "running" : _outcome is null ? "failed" : _outcome.Succeeded ? "complete" : "incomplete",
+                state = _endedUtc is null ? "running" : _outcome is null ? "failed" : _outcome.Succeeded ? "complete" : _outcome.OnlyErrorsAfterCreate ? "completeCheckInTeams" : "incomplete",
                 startedAtUtc = _startedUtc,
                 endedAtUtc = _endedUtc,
                 targetTenant = _target,

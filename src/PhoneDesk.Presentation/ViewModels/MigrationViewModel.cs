@@ -283,7 +283,7 @@ namespace PhoneDesk.ViewModels
                     "Serves no auto attendant and no call queue."),
                 MigrationPackage.ResourceAccountDetailsNotRead => GetText(
                     UiTextKey.MigrationPointResourceAccountDetailsNotRead,
-                    "The usage location and the licenses could not be read ({detail}). Set them in the target tenant.", detail),
+                    "Was not found in the directory, so its usage location and licenses are not known. Set them in the target tenant."),
                 _ => MigrationPackage.Describe(point)
             };
         }
@@ -409,10 +409,7 @@ namespace PhoneDesk.ViewModels
                     return null;
                 }
 
-                StatusMessage = GetText(UiTextKey.MigrationImportingStatus, "Creating the objects...");
-                var result = await PreviewAndExecuteAsync(
-                    MigrationImport.GetApplyCommand(fresh),
-                    GetText(UiTextKey.MigrationImportPreview, "Migration import"));
+                var result = await ConfirmAndRunAsync(fresh);
                 if (result is null)
                 {
                     ShowPlan(fresh);
@@ -420,21 +417,40 @@ namespace PhoneDesk.ViewModels
                 }
 
                 var outcome = MigrationImport.ParseOutcome(string.IsNullOrEmpty(result.RawOutput) ? result.Value : result.RawOutput);
-                MigrationImport.RecordOutcome(fresh, outcome);
-                var status = outcome.Succeeded
+                try
+                {
+                    MigrationImport.RecordOutcome(fresh, outcome);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    // Not a comparison error: the objects exist, only the record of them is missing.
+                    StatusMessage = GetText(
+                        UiTextKey.MigrationJournalFailedStatus,
+                        "The objects were created, but the import journal could not be written: {error} The next check shows them as taken.",
+                        new Dictionary<string, object?> { ["error"] = ex.Message });
+                    LogException(nameof(CreateAsync), ex);
+                    return outcome;
+                }
+
+                var status = !outcome.Completed
                     ? GetText(
-                        UiTextKey.MigrationImportDoneStatus,
-                        "Created {count} objects. Assign the phone numbers and work through the open points.",
-                        new Dictionary<string, object?> { ["count"] = outcome.Created.Count })
-                    : GetText(
-                        UiTextKey.MigrationImportPartialStatus,
-                        "{count} steps failed or were skipped: {error} Fix the cause and create again: what was created is used again.",
-                        new Dictionary<string, object?>
-                        {
-                            ["count"] = outcome.Failed.Count + outcome.Skipped.Count,
-                            ["error"] = outcome.Failed.Concat(outcome.Skipped).Select(problem => problem.Key + ": " + problem.Message).FirstOrDefault()
-                                        ?? result.ErrorMessage ?? string.Empty
-                        });
+                        UiTextKey.MigrationImportStoppedStatus,
+                        "The run stopped before its end: {error} What it created is recorded. Create again to finish.",
+                        new Dictionary<string, object?> { ["error"] = result.ErrorMessage ?? string.Empty })
+                    : outcome.Succeeded
+                        ? GetText(
+                            UiTextKey.MigrationImportDoneStatus,
+                            "Created {count} objects. Assign the phone numbers and work through the open points.",
+                            new Dictionary<string, object?> { ["count"] = outcome.Created.Count })
+                        : GetText(
+                            UiTextKey.MigrationImportPartialStatus,
+                            "{count} steps failed or were skipped: {error} Fix the cause and create again: what was created is used again.",
+                            new Dictionary<string, object?>
+                            {
+                                ["count"] = outcome.Failed.Count + outcome.Skipped.Count,
+                                ["error"] = outcome.Failed.Concat(outcome.Skipped).Select(problem => problem.Key + ": " + problem.Message).FirstOrDefault()
+                                            ?? result.ErrorMessage ?? string.Empty
+                            });
                 ShowPlan(await ReadPlanAsync());
                 StatusMessage = status;
                 return outcome;
@@ -452,6 +468,33 @@ namespace PhoneDesk.ViewModels
             {
                 IsBusy = false;
             }
+        }
+
+        /// <summary>
+        /// Asks before the run. The script is one encoded plan nobody can read, so the question names
+        /// the tenant and what changes instead of showing it.
+        /// </summary>
+        private async Task<OperationResult<string>?> ConfirmAndRunAsync(MigrationImportPlan plan)
+        {
+            var context = GetText(UiTextKey.MigrationImportPreview, "Migration import");
+            using var scope = SessionScope.Expect(_powerShellContextService.SessionKey);
+            if (_dialogService is not null && !await _dialogService.ShowConfirmationAsync(
+                    WithTenant(context),
+                    GetText(
+                        UiTextKey.MigrationImportConfirm,
+                        "{steps} steps run. They create {create} objects and add members, licenses, settings and associations, also to the {reuse} objects that exist. Users are not created and phone numbers are not copied. Continue?",
+                        new Dictionary<string, object?>
+                        {
+                            ["steps"] = plan.PendingSteps,
+                            ["create"] = plan.Count(MigrationImportAction.Create),
+                            ["reuse"] = plan.Count(MigrationImportAction.Reuse)
+                        })))
+            {
+                return null;
+            }
+
+            StatusMessage = GetText(UiTextKey.MigrationImportingStatus, "Creating the objects...");
+            return await ExecutePowerShellCommandAsync(MigrationImport.GetApplyCommand(plan), null, context);
         }
 
         /// <summary>Shows a comparison without a tenant, for the headless renders of the page.</summary>
@@ -550,25 +593,29 @@ namespace PhoneDesk.ViewModels
             _ => kind
         };
 
+        /// <summary>The point in the language of the page. Without a catalog the English text of <see cref="MigrationImport.Sentence"/> is shown.</summary>
         private string ImportPointText(MigrationImportPoint point)
         {
-            var detail = new Dictionary<string, object?> { ["detail"] = point.Detail };
-            return point.Code switch
+            UiTextKey? key = point.Code switch
             {
-                MigrationImport.UserLeftOut => GetText(UiTextKey.MigrationPointUserLeftOut, "The user {detail} is not in the target tenant and is left out.", detail),
-                MigrationImport.GroupLeftOut => GetText(UiTextKey.MigrationPointGroupLeftOut, "The group {detail} did not exist in the source tenant and is left out.", detail),
-                MigrationImport.TargetLeftOut => GetText(UiTextKey.MigrationPointTargetLeftOut, "Calls to {detail} are left out, because this target is not created.", detail),
-                MigrationImport.MemberLeftOut => GetText(UiTextKey.MigrationPointMemberLeftOut, "The member {detail} is not added.", detail),
-                MigrationImport.LicenseMissing => GetText(UiTextKey.MigrationPointLicenseMissing, "No free Teams Phone Resource Account license in the target tenant. Assign the license by hand."),
-                MigrationImport.ExistingReused => GetText(UiTextKey.MigrationPointExistingReused, "Exists in the target tenant and is used as it is."),
-                MigrationImport.NameTaken => GetText(UiTextKey.MigrationPointNameTaken, "The name is taken in the target tenant. Use a name prefix."),
-                MigrationImport.AccountTaken => GetText(UiTextKey.MigrationPointAccountTaken, "The sign-in name {detail} is taken in the target tenant.", detail),
-                MigrationImport.DomainMissing => GetText(UiTextKey.MigrationPointDomainMissing, "The domain {detail} is not a domain of the target tenant. Give a domain map.", detail),
-                MigrationImport.GroupAmbiguous => GetText(UiTextKey.MigrationPointGroupAmbiguous, "The target tenant has {detail} groups of this name.", detail),
-                MigrationImport.AttendantCycle => GetText(UiTextKey.MigrationPointAttendantCycle, "The auto attendants send calls to each other in a circle ({detail}).", detail),
-                MigrationImport.ScheduleType => GetText(UiTextKey.MigrationPointScheduleType, "The schedule type {detail} is not created by this version.", detail),
-                _ => point.Message
+                MigrationImport.UserLeftOut => UiTextKey.MigrationPointUserLeftOut,
+                MigrationImport.GroupLeftOut => UiTextKey.MigrationPointGroupLeftOut,
+                MigrationImport.TargetLeftOut => UiTextKey.MigrationPointTargetLeftOut,
+                MigrationImport.MemberLeftOut => UiTextKey.MigrationPointMemberLeftOut,
+                MigrationImport.LicenseMissing => UiTextKey.MigrationPointLicenseMissing,
+                MigrationImport.AttendantCycle => UiTextKey.MigrationPointAttendantCycle,
+                MigrationImport.CallbackOff => UiTextKey.MigrationPointCallbackOff,
+                MigrationImport.NameTaken => UiTextKey.MigrationPointNameTaken,
+                MigrationImport.AccountTaken => UiTextKey.MigrationPointAccountTaken,
+                MigrationImport.AccountInUse => UiTextKey.MigrationPointAccountInUse,
+                MigrationImport.DomainMissing => UiTextKey.MigrationPointDomainMissing,
+                MigrationImport.GroupAmbiguous => UiTextKey.MigrationPointGroupAmbiguous,
+                MigrationImport.GroupNotCreatable => UiTextKey.MigrationPointGroupNotCreatable,
+                MigrationImport.ScheduleType => UiTextKey.MigrationPointScheduleType,
+                _ => null
             };
+            var sentence = MigrationImport.Sentence(point);
+            return key is null ? sentence : _translationService?.Get(key.Value, new Dictionary<string, object?> { ["detail"] = point.Detail }) ?? sentence;
         }
     }
 }

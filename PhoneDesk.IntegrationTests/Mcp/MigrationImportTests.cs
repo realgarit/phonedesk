@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using PhoneDesk.Mcp;
 using PhoneDesk.Mcp.Tools;
 using PhoneDesk.Operations;
 using PhoneDesk.Services.Interfaces;
@@ -70,12 +72,14 @@ public sealed class MigrationImportTests : IDisposable
         using var host = Target(tenant);
         var tools = host.Tool<MigrationTools>();
 
-        var comparison = McpTestHost.Parse(await tools.CompareMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        // The first call compares and plans; nothing is sent to the tenant before the plan ID comes back.
+        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        var comparison = planned.GetProperty("comparison");
         Assert.True(comparison.GetProperty("canImport").GetBoolean(), comparison.ToString());
         Assert.Equal(1, comparison.GetProperty("reuse").GetInt32());
         Assert.Equal(0, comparison.GetProperty("blocked").GetInt32());
-
-        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        Assert.Equal(comparison.GetProperty("pendingSteps").GetInt32(), comparison.GetProperty("steps").GetArrayLength());
+        Assert.Contains(comparison.GetProperty("steps").EnumerateArray(), step => step.GetProperty("kind").GetString() == "link");
         var change = planned.GetProperty("change");
         Assert.Equal("planned", change.GetProperty("status").GetString());
         Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(tenant));
@@ -122,7 +126,6 @@ public sealed class MigrationImportTests : IDisposable
         Assert.Equal(
             new[]
             {
-                "existingReused:Voicemail Box:",
                 $"groupLeftOut:Main AA:{SimulatedMigrationSource.GoneGroup}",
                 "licenseMissing:racq-support@fabrikam.com:",
                 "memberLeftOut:Support Team:carla@fabrikam.com",
@@ -222,6 +225,330 @@ public sealed class MigrationImportTests : IDisposable
 
         Assert.Contains("different tenants", (await Assert.ThrowsAsync<InvalidDataException>(() => CompareAsync(split, package))).Message);
         Assert.Contains("the tenant the package was read from", (await Assert.ThrowsAsync<InvalidDataException>(() => CompareAsync(source, package))).Message);
+    }
+
+    /// <summary>Changes the package file, for a source tenant the stand-in source does not have.</summary>
+    private static void EditPackage(string package, Action<JsonNode> edit)
+    {
+        var path = Path.Combine(package, MigrationPackage.FileName);
+        var document = JsonNode.Parse(File.ReadAllText(path))!;
+        edit(document);
+        File.WriteAllText(path, document.ToJsonString());
+    }
+
+    private static JsonNode Named(JsonNode document, string list, string name)
+        => document[list]!.AsArray().Single(item => (string?)(item!["name"] ?? item["displayName"]) == name)!;
+
+    private static JsonNode MainMenuOption(JsonNode document, string tone)
+        => Named(document, "autoAttendants", "Main AA")["defaultCallFlow"]!["menu"]!["options"]!.AsArray().Single(option => (string?)option!["dtmfResponse"] == tone)!;
+
+    [Fact]
+    public async Task Import_SetsTheQueueExitToAnAutoAttendant_WhenTheRunBeforeStoppedAtThatAutoAttendant()
+    {
+        // Channel CQ sends calls after the timeout to Main AA. The first run fails at Main AA, so the
+        // exit waits; the second run must set it on the call queue the first run created.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailAttendant = 'Main AA'", Cancellation);
+        var first = await ApplyAsync(target, await CompareAsync(target, package));
+        Assert.Contains(first.Skipped, item => item.Key == "update:queue:" + SimulatedMigrationSource.ChannelQueue);
+
+        await target.ExecuteCommandAsync("$global:simFailAttendant = ''", Cancellation);
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
+    public async Task Import_RunsAgain_WhenOnlyAnAssociationIsLeft_AndThenHasNothingLeft()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailLink = $true", Cancellation);
+        var first = await ApplyAsync(target, await CompareAsync(target, package));
+        Assert.StartsWith("link:", Assert.Single(first.Failed).Key);
+
+        var second = await CompareAsync(target, package);
+        Assert.DoesNotContain(second.Items, item => item.Action == MigrationImportAction.Create);
+        Assert.True(second.CanApply, $"{second.PendingSteps} step(s) left");
+        var outcome = await ApplyAsync(target, second);
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+        var third = await CompareAsync(target, package);
+        Assert.False(third.CanApply);
+        Assert.Equal(0, third.PendingSteps);
+        Assert.Empty(third.Blockers);
+    }
+
+    [Fact]
+    public async Task Import_AddsTheMembersARunBeforeCouldNotAdd()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailMember = '71000000-0000-4000-8000-000000000001'", Cancellation);
+        var first = await ApplyAsync(target, await CompareAsync(target, package));
+        Assert.Equal("group:" + SimulatedMigrationSource.SupportGroup, Assert.Single(first.Failed).Key);
+        Assert.Contains(first.Created, item => item.Key == "group:" + SimulatedMigrationSource.SupportGroup);
+
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
+    public async Task Compare_Blocks_AResourceAccountThatServesAnotherObjectInTheTarget()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant + """
+
+            $global:simAccounts += @([pscustomobject]@{ ObjectId = '77999999-0000-4000-8000-000000000001'; UserPrincipalName = 'racq-support@fabrikam.com'; ApplicationId = '11cd3e2e-fccb-42ad-ad00-878b93575e07'; DisplayName = 'Old' })
+            $global:simLinks += @([pscustomobject]@{ Id = '77999999-0000-4000-8000-000000000001'; ConfigurationId = '7c999999-0000-4000-8000-000000000000'; ConfigurationType = 'CallQueue'; CallPriority = 2 })
+            """);
+
+        var plan = await CompareAsync(target, package);
+
+        var point = Assert.Single(plan.Blockers);
+        Assert.Equal((MigrationImport.AccountInUse, "racq-support@fabrikam.com"), (point.Code, point.ObjectName));
+    }
+
+    [Fact]
+    public async Task Import_KeepsTheUsageLocationOfAResourceAccountThatExists()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant + """
+
+            $global:simAccounts += @([pscustomobject]@{ ObjectId = '77999999-0000-4000-8000-000000000001'; UserPrincipalName = 'raaa-main@fabrikam.com'; ApplicationId = 'ce933385-9390-45d1-9512-c8d228074e07'; DisplayName = 'Existing' })
+            $global:simNames['77999999-0000-4000-8000-000000000001'] = 'raaa-main@fabrikam.com'
+            $global:simAccountUsage['77999999-0000-4000-8000-000000000001'] = 'DE'
+            $global:simGraphSeen['77999999-0000-4000-8000-000000000001'] = $true
+            """);
+
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        var state = await SimulatedMigrationTarget.SummaryAsync(target);
+        Assert.Contains("SIM account raaa-main@fabrikam.com [Existing,ce933385,DE,", state);
+        Assert.Contains("SIM link raaa-main@fabrikam.com -> Main AA [AutoAttendant,priority=2]", state);
+    }
+
+    [Fact]
+    public async Task Import_DoesNotRetry_AnErrorThatIsNotAMissingObject()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simLicenseError = 'License assignment failed because service plans are mutually exclusive.'", Cancellation);
+
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        Assert.Contains(outcome.Failed, item => item.Key.StartsWith("account:", StringComparison.Ordinal) && item.Message.Contains("mutually exclusive", StringComparison.Ordinal));
+        // One wait for each new account, which Graph does not show at once; none for the license.
+        Assert.Equal("30", (await target.ExecuteCommandAsync("$global:simSlept", Cancellation)).Trim());
+    }
+
+    [Fact]
+    public async Task Import_WaitsForAUsageLocationTheLicenseServiceDoesNotSeeYet()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simUsageLag = $true", Cancellation);
+
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
+    public async Task Import_FinishesAfterALicenseFailure_WhenGraphDoesNotShowTheNewMembersYet()
+    {
+        // The second run reads no members of the group the first run filled, so it adds them again:
+        // a member that is there already counts as done.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simLicenseError = 'License assignment failed because service plans are mutually exclusive.'", Cancellation);
+        Assert.False((await ApplyAsync(target, await CompareAsync(target, package))).Succeeded);
+        await target.ExecuteCommandAsync("$global:simLicenseError = ''; $global:simMemberReadLag = $true", Cancellation);
+
+        var second = await CompareAsync(target, package);
+        Assert.Contains(second.Pending, step => step.Key == "group:" + SimulatedMigrationSource.SupportGroup);
+        var outcome = await ApplyAsync(target, second);
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
+    public async Task Import_StopsBeforeTheNextStep_WhenTheConnectionMovesToAnotherTenantDuringTheRun()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        var plan = await CompareAsync(target, package);
+        await target.ExecuteCommandAsync("$global:simSwitchTenantAfterAttendant = $true", Cancellation);
+
+        var error = await Assert.ThrowsAsync<System.Management.Automation.RuntimeException>(
+            () => target.ExecuteCommandAsync(MigrationImport.GetApplyCommand(plan), Cancellation));
+
+        Assert.Contains("no longer to the tenant it was planned for", error.Message);
+        var state = await SimulatedMigrationTarget.SummaryAsync(target);
+        Assert.Single(state.Split('\n'), line => line.StartsWith("SIM attendant ", StringComparison.Ordinal));
+        Assert.DoesNotContain("SIM link ", state);
+    }
+
+    [Theory]
+    [InlineData(false, new[] { "Unified", "DynamicMembership" })]
+    [InlineData(true, new string[0])]
+    public async Task Compare_Blocks_AGroupGraphCannotCreate(bool mailEnabled, string[] types)
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document =>
+        {
+            var group = Named(document, "groups", "Support Team");
+            group["mailEnabled"] = mailEnabled;
+            group["securityEnabled"] = !mailEnabled;
+            group["groupTypes"] = new JsonArray(types.Select(type => (JsonNode?)JsonValue.Create(type)).ToArray());
+        });
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+
+        var plan = await CompareAsync(target, package);
+
+        var point = Assert.Single(plan.Blockers);
+        Assert.Equal((MigrationImport.GroupNotCreatable, "Support Team"), (point.Code, point.ObjectName));
+    }
+
+    [Theory]
+    [InlineData(SimulatedMigrationSource.MainAttendant)]
+    [InlineData(SimulatedMigrationSource.NightAttendant)]
+    public async Task Import_LeavesOutTheCallsBetweenAutoAttendantsThatCallEachOther_AndCreatesTheRest(string target)
+    {
+        // Main AA sends Tone3 to itself, or to Night AA, which sends every call back to Main AA.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document =>
+        {
+            MainMenuOption(document, "Tone3")["callTarget"] = new JsonObject { ["id"] = target, ["type"] = "ConfigurationEndpoint", ["callPriority"] = 0 };
+            Named(document, "autoAttendants", "Night AA")["defaultCallFlow"]!["menu"]!["options"]![0]!["callTarget"]!["id"] = SimulatedMigrationSource.MainAttendant;
+        });
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+
+        var plan = await CompareAsync(tenant, package);
+
+        Assert.True(plan.CanApply, string.Join(" ", plan.Blockers.Select(point => point.Message)));
+        var point = Assert.Single(plan.Points, point => point.Code == MigrationImport.AttendantCycle);
+        Assert.Equal("Main AA", point.ObjectName);
+        var outcome = await ApplyAsync(tenant, plan);
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        var state = await SimulatedMigrationTarget.SummaryAsync(tenant);
+        Assert.DoesNotContain("Tone3=", state);
+        Assert.Contains("SIM attendant Night AA [en-US,Male,UTC | default flow Night AA Default Call Flow{menu Night[Automatic=TransferCallToTarget>ConfigurationEndpoint:Main AA]}]", state);
+    }
+
+    [Fact]
+    public async Task Import_CreatesAVoicemailTarget()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document => MainMenuOption(document, "Tone2")["callTarget"]!["type"] = "Voicemail");
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+
+        var plan = await CompareAsync(target, package);
+        var outcome = await ApplyAsync(target, plan);
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        Assert.DoesNotContain(plan.Points, point => point.Code == MigrationImport.TargetLeftOut);
+        Assert.Contains("Tone2=TransferCallToTarget>Voicemail:anna@fabrikam.com", await SimulatedMigrationTarget.SummaryAsync(target));
+    }
+
+    [Fact]
+    public async Task Import_SwitchesTheCallbackOff_AndSaysSo_WhenTheGroupThatGetsItsMailIsMissing()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document =>
+            Named(document, "callQueues", "Support CQ")["callback"]!["emailNotificationTarget"]!["id"] = SimulatedMigrationSource.GoneGroup);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+
+        var plan = await CompareAsync(target, package);
+        var outcome = await ApplyAsync(target, plan);
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        Assert.Contains(plan.Points, point => point.Code == MigrationImport.CallbackOff && point.ObjectName == "Support CQ");
+        var queue = (await SimulatedMigrationTarget.SummaryAsync(target)).Split('\n').Single(line => line.StartsWith("SIM queue Support CQ", StringComparison.Ordinal));
+        Assert.DoesNotContain("IsCallbackEnabled=True", queue);
+    }
+
+    [Fact]
+    public async Task Compare_NamesTheQueueDescription_AsASettingThatIsNotCreated()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+
+        var plan = await CompareAsync(target, package);
+
+        Assert.Contains(plan.PackagePoints, point => point.Code == MigrationPackage.SettingsNotMigrated && point.ObjectName == "Support CQ" && point.Detail.Contains("Description", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task McpImport_FinishesAndKeepsItsJournal_WhenTheClientGivesUpWaiting()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        using var host = Target(tenant);
+        var tools = host.Tool<MigrationTools>();
+        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        using var client = new CancellationTokenSource();
+        tenant.Process["Cancel"] = client;
+
+        var applied = McpTestHost.Parse(await tools.ImportMigrationPackage(
+            package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: client.Token));
+
+        Assert.True(client.IsCancellationRequested);
+        Assert.True(applied.GetProperty("complete").GetBoolean(), applied.ToString());
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(tenant);
+        var journal = MigrationImportJournal.Read(package, SimulatedMigrationTarget.TenantId);
+        Assert.Contains("attendant:" + SimulatedMigrationSource.MainAttendant, journal.Entries.Keys);
+        var status = McpTestHost.Parse(host.Tool<SessionTools>().SessionStatus()).GetProperty("migrationImport");
+        Assert.Equal(("complete", true), (status.GetProperty("state").GetString(), status.GetProperty("reachedEnd").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task McpImport_SaysSo_WhenTheRunEndedBeforeItsEnd()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        using var host = Target(tenant);
+        var tools = host.Tool<MigrationTools>();
+        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        // The host lost the end of the output: the run created one group and nothing more is known.
+        tenant.StandIn(script => script.Contains(MigrationImport.CompletedLine, StringComparison.Ordinal),
+            $"Write-Host 'PDIMPORT_CREATED: group:{SimulatedMigrationSource.SupportGroup}|76000001-0000-4000-8000-000000000000|Support Team'");
+
+        var applied = McpTestHost.Parse(await tools.ImportMigrationPackage(
+            package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+
+        Assert.False(applied.GetProperty("complete").GetBoolean());
+        Assert.Contains("stopped before its end", applied.GetProperty("next").GetString());
+        Assert.Contains("group:" + SimulatedMigrationSource.SupportGroup, MigrationImportJournal.Read(package, SimulatedMigrationTarget.TenantId).Entries.Keys);
+        var status = McpTestHost.Parse(host.Tool<SessionTools>().SessionStatus()).GetProperty("migrationImport");
+        Assert.Equal(("incomplete", false), (status.GetProperty("state").GetString(), status.GetProperty("reachedEnd").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task Ledger_TakesEachGroupIdFromItsOwnLine_WhenOneGroupNameEndsWithAnother()
+    {
+        // The MCP server records a created group by the ID on its line in the import output.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document => document["groups"]!.AsArray().Add(new JsonObject
+        {
+            ["id"] = "d3000000-0000-4000-8000-000000000003", ["found"] = true, ["displayName"] = "Team", ["mailNickname"] = "team",
+            ["groupTypes"] = new JsonArray("Unified"), ["mailEnabled"] = true, ["securityEnabled"] = false
+        }));
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        var output = await target.ExecuteCommandAsync(MigrationImport.GetApplyCommand(await CompareAsync(target, package)), Cancellation);
+
+        var created = MigrationImport.ParseOutcome(output).Created.Where(item => item.Kind == MigrationImport.GroupKind).ToDictionary(item => item.Name, item => item.Id);
+
+        Assert.Equal(new[] { "Support Team", "Team" }, created.Keys.Order(StringComparer.Ordinal));
+        Assert.All(created, group => Assert.Equal(group.Value, CreatedObjectGuard.GroupIdIn(output, group.Key)));
     }
 
     [Theory]

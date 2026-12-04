@@ -83,6 +83,59 @@ namespace PhoneDesk.Tests
         }
 
         [Fact]
+        public async Task Import_AsksWithWhatChanges_AndCreatesNothing_WhenTheOperatorSaysNo()
+        {
+            var (page, target) = await ImportPageAsync();
+            using var _ = target;
+            page.DomainMap = SimulatedMigrationTarget.DomainMap;
+            await page.ChooseImportPackageCommand.ExecuteAsync(null);
+            _harness.DialogService.Setup(dialog => dialog.ShowConfirmationAsync(It.IsAny<string>(), It.IsAny<string>())).ReturnsAsync(false);
+
+            await page.CreateCommand.ExecuteAsync(null);
+
+            _harness.DialogService.Verify(dialog => dialog.ShowConfirmationAsync(
+                It.Is<string>(title => title.Contains("Migration import", StringComparison.Ordinal)),
+                It.Is<string>(message => System.Text.RegularExpressions.Regex.IsMatch(message, @"^\d+ steps run\. They create 12 objects and add members, licenses, settings and associations, also to the 1 objects that exist\."))), Times.Once);
+            Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(target));
+            Assert.True(page.CanCreate);
+        }
+
+        [Fact]
+        public async Task Import_FinishesALinkThatFailed_WhenNothingElseIsLeft()
+        {
+            // The desktop half of MigrationImportTests.Import_RunsAgain_WhenOnlyAnAssociationIsLeft_AndThenHasNothingLeft.
+            var (page, target) = await ImportPageAsync();
+            using var _ = target;
+            page.DomainMap = SimulatedMigrationTarget.DomainMap;
+            await target.ExecuteCommandAsync("$global:simFailLink = $true", TestContext.Current.CancellationToken);
+            await page.ChooseImportPackageCommand.ExecuteAsync(null);
+            await page.CreateCommand.ExecuteAsync(null);
+            Assert.True(page.CanCreate, page.StatusMessage);
+
+            await page.CreateCommand.ExecuteAsync(null);
+
+            Assert.Contains("Created 0 objects", page.StatusMessage);
+            await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+            Assert.False(page.CanCreate);
+        }
+
+        [Fact]
+        public async Task Import_SaysTheObjectsWereCreated_WhenTheJournalCannotBeWritten()
+        {
+            var (page, target) = await ImportPageAsync();
+            using var _ = target;
+            page.DomainMap = SimulatedMigrationTarget.DomainMap;
+            await page.ChooseImportPackageCommand.ExecuteAsync(null);
+            // A folder where the journal file belongs: the journal cannot be written.
+            Directory.CreateDirectory(Path.Combine(page.ImportFolder, MigrationImportJournal.FileName(SimulatedMigrationTarget.TenantId)));
+
+            await page.CreateCommand.ExecuteAsync(null);
+
+            Assert.StartsWith("The objects were created, but the import journal could not be written:", page.StatusMessage, StringComparison.Ordinal);
+            await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+        }
+
+        [Fact]
         public async Task Import_ShowsTheBlockers_AndCreatesNothing_WithoutADomainMap()
         {
             var (page, target) = await ImportPageAsync();

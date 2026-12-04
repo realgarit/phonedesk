@@ -418,7 +418,9 @@ public sealed class MigrationGroup
     /// <summary>False when the group does not exist. Every other failure of the read stops the export.</summary>
     public bool Found { get; init; }
 
-    public string Error { get; init; } = string.Empty;
+    // A package of version 3.43 has an "error" here that is always empty. It is read, so such a package still opens, and not written.
+    [JsonInclude, JsonPropertyName("error"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    private string? EmptyError { get => null; set { } }
 
     public string DisplayName { get; init; } = string.Empty;
 
@@ -449,7 +451,9 @@ public sealed class MigrationUser
     /// <summary>False when the user does not exist. Every other failure of the read stops the export.</summary>
     public bool Found { get; init; }
 
-    public string Error { get; init; } = string.Empty;
+    // A package of version 3.43 has an "error" here that is always empty. It is read, so such a package still opens, and not written.
+    [JsonInclude, JsonPropertyName("error"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    private string? EmptyError { get => null; set { } }
 
     /// <summary>The sign-in name. It is how the user is found in the target tenant.</summary>
     public string UserPrincipalName { get; init; } = string.Empty;
@@ -554,7 +558,7 @@ public static class MigrationPackage
     /// <summary>A resource account serves no auto attendant and no call queue.</summary>
     public const string ResourceAccountUnused = "resourceAccountUnused";
 
-    /// <summary>The usage location and the licenses of a resource account could not be read.</summary>
+    /// <summary>A resource account was not found in the directory, so its usage location and licenses are not known.</summary>
     public const string ResourceAccountDetailsNotRead = "resourceAccountDetailsNotRead";
 
     public static readonly IReadOnlyList<string> OpenPointCodes = new[]
@@ -772,7 +776,7 @@ public static class MigrationPackage
         {
             ids.AddRange(attendant.AuthorizedUsers);
             ids.AddRange(attendant.HideAuthorizedUsers);
-            ids.AddRange(TargetsOf(attendant).Where(target => IsType(target.Type, "User")).Select(target => target.Id));
+            ids.AddRange(TargetsOf(attendant).Where(target => IsUserTarget(target.Type)).Select(target => target.Id));
         }
 
         foreach (var queue in callQueues)
@@ -780,7 +784,7 @@ public static class MigrationPackage
             ids.AddRange(queue.Users);
             ids.AddRange(queue.AuthorizedUsers);
             ids.AddRange(queue.HideAuthorizedUsers);
-            ids.AddRange(TargetsOf(queue).Where(target => IsType(target.Type, "User")).Select(target => target.Id));
+            ids.AddRange(TargetsOf(queue).Where(target => IsUserTarget(target.Type)).Select(target => target.Id));
         }
 
         return Distinct(ids);
@@ -883,7 +887,7 @@ public static class MigrationPackage
             var targets = TargetsOf(attendant).ToList();
             CheckUsers(AutoAttendantType, attendant.Id, attendant.Name,
                 attendant.AuthorizedUsers.Concat(attendant.HideAuthorizedUsers)
-                    .Concat(targets.Where(target => IsType(target.Type, "User")).Select(target => target.Id)));
+                    .Concat(targets.Where(target => IsUserTarget(target.Type)).Select(target => target.Id)));
             CheckGroups(AutoAttendantType, attendant.Id, attendant.Name,
                 (attendant.InclusionScope?.GroupIds ?? Array.Empty<string>())
                     .Concat(attendant.ExclusionScope?.GroupIds ?? Array.Empty<string>())
@@ -915,7 +919,7 @@ public static class MigrationPackage
             var targets = TargetsOf(queue).ToList();
             CheckUsers(CallQueueType, queue.Id, queue.Name,
                 queue.Users.Concat(queue.AuthorizedUsers).Concat(queue.HideAuthorizedUsers)
-                    .Concat(targets.Where(target => IsType(target.Type, "User")).Select(target => target.Id)));
+                    .Concat(targets.Where(target => IsUserTarget(target.Type)).Select(target => target.Id)));
             CheckGroups(CallQueueType, queue.Id, queue.Name,
                 queue.DistributionLists.Concat(targets.Where(target => IsGroupTarget(target.Type)).Select(target => target.Id)));
             foreach (var number in Distinct(targets.Where(target => IsType(target.Type, "Phone")).Select(target => target.Id)))
@@ -937,7 +941,9 @@ public static class MigrationPackage
                 points.Add(new MigrationOpenPoint(ChannelAgents, CallQueueType, queue.Id, queue.Name, queue.ChannelId));
             }
 
-            CheckOther(CallQueueType, queue.Id, queue.Name, queue.OtherSettings.Keys);
+            // New-CsCallQueue has no -Description, so the description is not created again.
+            CheckOther(CallQueueType, queue.Id, queue.Name,
+                queue.OtherSettings.Keys.Concat(string.IsNullOrWhiteSpace(queue.Description) ? Array.Empty<string>() : new[] { "Description" }));
         }
 
         var used = document.AutoAttendants.SelectMany(attendant => attendant.ResourceAccountIds)
@@ -993,7 +999,7 @@ public static class MigrationPackage
             SettingsNotMigrated => $"{what} has settings that are not created again: {point.Detail}.",
             TargetNotInPackage => $"{what} sends calls to {point.Detail}, which is not in the package.",
             ResourceAccountUnused => $"{what} serves no auto attendant and no call queue.",
-            ResourceAccountDetailsNotRead => $"{what}: the usage location and the licenses could not be read ({point.Detail}). Set them in the target tenant.",
+            ResourceAccountDetailsNotRead => $"{what} was not found in the directory, so its usage location and licenses are not known. Set them in the target tenant.",
             _ => $"{what}: {point.Code} {point.Detail}".TrimEnd()
         };
     }
@@ -1002,6 +1008,9 @@ public static class MigrationPackage
 
     // The group of a shared voicemail, and the group that gets the mail about a callback request.
     private static bool IsGroupTarget(string? type) => IsType(type, "Mailbox") || IsType(type, "Group");
+
+    // A user, and the personal voicemail of a user.
+    private static bool IsUserTarget(string? type) => IsType(type, "User") || IsType(type, "Voicemail");
 
     private static IReadOnlyList<string> Distinct(IEnumerable<string> ids)
         => ids.Where(id => !string.IsNullOrWhiteSpace(id))

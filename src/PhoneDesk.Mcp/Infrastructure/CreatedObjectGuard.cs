@@ -71,16 +71,10 @@ internal sealed class CreatedObjectGuard
 
         if (type == TenantObjectType.M365Group)
         {
-            // A group is deleted by its object ID, so the ID is what the ledger must hold. The ID is
-            // taken from this group's own line, so a script that created several groups is safe.
-            var match = Regex.Match(
-                output ?? string.Empty,
-                Regex.Escape(name.Trim()) + @" created successfully with ID:\s*(?<id>[0-9a-fA-F-]{36})",
-                RegexOptions.CultureInvariant,
-                TimeSpan.FromSeconds(1));
-            if (match.Success)
+            // A group is deleted by its object ID, so the ID is what the ledger must hold.
+            if (GroupIdIn(output, name) is { } id)
             {
-                _ledger.Record(_tenant.TenantId, type, match.Groups["id"].Value, operation, name);
+                _ledger.Record(_tenant.TenantId, type, id, operation, name);
             }
 
             return;
@@ -91,6 +85,20 @@ internal sealed class CreatedObjectGuard
         {
             _awaitingObjectId.Add(Pending(type, name));
         }
+    }
+
+    /// <summary>
+    /// The ID on the group's own "created" line, so a script that created several groups is safe.
+    /// The line must start with the name: the line of "Support Team" is not the line of "Team".
+    /// </summary>
+    internal static string? GroupIdIn(string? output, string name)
+    {
+        var match = Regex.Match(
+            output ?? string.Empty,
+            @"(?m)^\s*(?:SUCCESS:\s*)?" + Regex.Escape(name.Trim()) + @" created successfully with ID:\s*(?<id>[0-9a-fA-F-]{36})",
+            RegexOptions.CultureInvariant,
+            TimeSpan.FromSeconds(1));
+        return match.Success ? match.Groups["id"].Value : null;
     }
 
     /// <summary>

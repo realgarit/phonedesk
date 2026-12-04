@@ -122,7 +122,6 @@ public sealed class MigrationExportTests
         Assert.DoesNotContain(document.Users, user => user.Id.StartsWith("f1", StringComparison.Ordinal));
         var gone = document.Users.Single(user => user.Id == SimulatedMigrationSource.GoneUser);
         Assert.False(gone.Found);
-        Assert.Equal(string.Empty, gone.Error);
 
         // Audio: each file once, with the application it belongs to and who uses it.
         var welcome = document.AudioFiles.Single(file => file.Id == "aa-audio-1");
@@ -145,6 +144,41 @@ public sealed class MigrationExportTests
         // Nothing but reads and downloads was sent, and no value of the tenant is script text.
         Assert.All(tenant.Executed, script => Assert.Null(ReadOnlyScriptCheck.FindRefusal(script)));
         Assert.DoesNotContain(tenant.Executed, script => script.Contains(folder, StringComparison.OrdinalIgnoreCase) || script.Contains(SimulatedMigrationSource.Anna, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Export_WritesThePackage_WhenTheClientGaveUpWaiting()
+    {
+        // A client that stops waiting does not stop the export: session_status names the package.
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationSource.Tenant);
+        using var host = Source(tenant);
+        using var client = new CancellationTokenSource();
+        await client.CancelAsync();
+
+        var result = McpTestHost.Parse(await host.Tool<MigrationTools>().ExportMigrationPackage(cancellationToken: client.Token));
+
+        Assert.True(result.TryGetProperty("success", out var success) && success.GetBoolean(), result.ToString());
+        var status = McpTestHost.Parse(host.Tool<SessionTools>().SessionStatus()).GetProperty("migrationExport");
+        Assert.Equal(("written", result.GetProperty("folder").GetString()), (status.GetProperty("state").GetString(), status.GetProperty("folder").GetString()));
+    }
+
+    [Fact]
+    public async Task Package_OfVersion343_WithItsEmptyErrorFields_StillOpens()
+    {
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationSource.Tenant);
+        using var host = Source(tenant);
+        var folder = McpTestHost.Parse(await host.Tool<MigrationTools>().ExportMigrationPackage(cancellationToken: Cancellation)).GetProperty("folder").GetString()!;
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(folder, MigrationPackage.FileName)))!;
+        // 3.43 wrote an "error" that was always empty on every user and group.
+        foreach (var item in json["users"]!.AsArray().Concat(json["groups"]!.AsArray()))
+        {
+            item!["error"] = string.Empty;
+        }
+
+        var document = MigrationPackage.Deserialize(json.ToJsonString());
+
+        Assert.Equal(4, document.Users.Count);
+        Assert.DoesNotContain("\"error\"", MigrationPackage.Serialize(new MigrationPackageDocument { Source = document.Source, Users = document.Users, Groups = document.Groups }), StringComparison.Ordinal);
     }
 
     [Fact]

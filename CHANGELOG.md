@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.43.2](https://github.com/realgarit/phonedesk/compare/v3.43.1...v3.43.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* a migration package is complete or not written, and tenant names with brackets ([6f281f7](https://github.com/realgarit/phonedesk/commit/6f281f7bc44797d9bcdbc6233f75088465abc239))
+* a migration package is complete or not written, and tenant names with brackets ([1e1bb3e](https://github.com/realgarit/phonedesk/commit/1e1bb3e03a7e274ec3e75bca88e17b237509c0fd))
+
 ## [3.43.1](https://github.com/realgarit/phonedesk/compare/v3.43.0...v3.43.1) (2026-12-04)
 
 

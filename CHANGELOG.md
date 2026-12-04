@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.44.0](https://github.com/realgarit/phonedesk/compare/v3.43.2...v3.44.0) (2026-12-04)
+
+
+### Features
+
+* create a migration package in the target tenant ([43561f1](https://github.com/realgarit/phonedesk/commit/43561f121c22036d170bff9e4d720fa9c264651b))
+* create a migration package in the target tenant ([f1c4d99](https://github.com/realgarit/phonedesk/commit/f1c4d996631ce098d7f842df09b4823669237e65))
+
+
+### Bug Fixes
+
+* a migration plan is bound only to the Phone System license ([926f607](https://github.com/realgarit/phonedesk/commit/926f607e9bd74be998df7b55940707bf6c39d3bb))
+* cut what the review found redundant, and let a client find a long export ([1fbb7c4](https://github.com/realgarit/phonedesk/commit/1fbb7c4e4b67403b698c03f56e6c32a1ab7d39c9))
+* cut what the review found redundant, and let a client find a long export ([4282ca8](https://github.com/realgarit/phonedesk/commit/4282ca8ebe22c423f15f97b9f57d82203cfbc3b5))
+* migration import finds what an earlier run created by its ID ([db685b6](https://github.com/realgarit/phonedesk/commit/db685b6085249e3b100f4dc8282bbbd892abc3d2))
+* migration import follow-ups of the review ([a1028fe](https://github.com/realgarit/phonedesk/commit/a1028fe4f5b1cdedf6a0345e746573af5526cca2))
+* migration import keeps its record when it stops early ([2950af8](https://github.com/realgarit/phonedesk/commit/2950af833e3adb5e164daa6ab2d868db24aedbf7))
+* migration import review findings ([#326](https://github.com/realgarit/phonedesk/issues/326)) ([e395040](https://github.com/realgarit/phonedesk/commit/e3950400558d12c6422f83883fb7410eaee9ee95))
+* migration import review findings ([#326](https://github.com/realgarit/phonedesk/issues/326)) ([68d47e0](https://github.com/realgarit/phonedesk/commit/68d47e0b91199c1c7e271660b134c53804ce2460))
+* migration import review of PR 327 ([4af1b45](https://github.com/realgarit/phonedesk/commit/4af1b45f631dea827ace9335fd54ac3e853ab30e))
+* migration import uploads an audio file again when Teams deleted it ([b4ab618](https://github.com/realgarit/phonedesk/commit/b4ab6184d2bdde6cde8b5f1bc8ab237004ab6e7a))
+
 ## [3.43.2](https://github.com/realgarit/phonedesk/compare/v3.43.1...v3.43.2) (2026-12-04)
 
 

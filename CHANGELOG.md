@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.43.1](https://github.com/realgarit/phonedesk/compare/v3.43.0...v3.43.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* lock the greeting of a call queue whose greeting is an audio file ([bb00d5b](https://github.com/realgarit/phonedesk/commit/bb00d5bca285d3a913c4bbabfdbe0c8465770d5b))
+* lock the greeting of a call queue whose greeting is an audio file ([f5bb0b9](https://github.com/realgarit/phonedesk/commit/f5bb0b97c5bd53025727cee378266325cc4c381c))
+
 ## [3.43.0](https://github.com/realgarit/phonedesk/compare/v3.42.0...v3.43.0) (2026-12-04)
 
 

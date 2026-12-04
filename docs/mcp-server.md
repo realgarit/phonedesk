@@ -331,8 +331,15 @@ What the import does:
 The import keeps `import-<target tenant>.json` in the package folder with the IDs of what it
 created and the call queue exits it set. When a run stops part of the way, call the tool again:
 what the earlier run created is reused, nothing is made twice, and what is left (group members,
-queue exits, account settings, links) is done. A client that stops waiting does not stop the run;
-`session_status` shows it under `migrationImport`.
+queue exits, account settings, links) is done. The comparison finds such objects by the ID in the
+journal, so a new prefix or domain map, a rename in Teams or a new group that Graph does not find by
+its name yet does not create them again; the point `createdEarlier` names the name they have. An
+audio file of an earlier run that Teams deleted meanwhile (an unused upload is deleted after 48 to
+72 hours) is uploaded again. A client that stops waiting does not stop the run; `session_status`
+shows it under `migrationImport`. A plan the server refuses (used, expired, the target changed) does
+not replace that state. A run that stops because the connection moved keeps the record of what it
+created. A plan is bound to what the comparison read, of the licenses only to the Phone System
+license of the resource accounts.
 
 Open points of the comparison:
 
@@ -342,6 +349,7 @@ Open points of the comparison:
 | `attendantCycle` | Auto attendants send calls to each other; the call that closes the circle is left out. |
 | `callbackOff` | The callback of a call queue stays off: its e-mail group is not created. |
 | `licenseMissing` | No free license for a resource account. Assign it by hand. |
+| `createdEarlier` | An earlier run created the object under the name in the point. It is used under that name. |
 | `nameTaken`, `accountTaken`, `accountInUse`, `domainMissing`, `groupAmbiguous`, `groupNotCreatable`, `scheduleType` | Blocked: the import does not run until these are fixed. |
 
 The desktop app has the same import on the **Migration** page: **Import a package**, then the

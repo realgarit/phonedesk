@@ -127,7 +127,8 @@ public static class SimulatedMigrationTarget
     /// assignment of each account fails for its usage location), <c>$global:simMemberReadLag</c> (group
     /// members are not read back) and <c>$global:simSwitchTenantAfterAttendant</c> (both connections move
     /// to another tenant after the first auto attendant), <c>$global:simGraphElsewhereOnce</c> (the next
-    /// Graph context is of another tenant). A <see cref="CancellationTokenSource"/> in
+    /// Graph context is of another tenant), <c>$global:simFailUpdate</c> (the next
+    /// Set-CsCallQueue fails once). A <see cref="CancellationTokenSource"/> in
     /// <c>Process["Cancel"]</c> is cancelled when the first auto attendant is created.
     /// </summary>
     public static string Tenant { get; } = """
@@ -166,6 +167,7 @@ public static class SimulatedMigrationTarget
         $global:simGraphElsewhereOnce = $false
         $global:simOtherSkuConsumed = 10
         $global:simGraphLag = $false
+        $global:simFailUpdate = $false
 
         function global:Get-CsTenant { [CmdletBinding()] param()
             [pscustomobject]@{ TenantId = $global:simTargetTenant; DisplayName = 'Fabrikam AG'; VerifiedDomains = @([pscustomobject]@{ Name = 'fabrikam.onmicrosoft.com' }, [pscustomobject]@{ Name = 'fabrikam.com' }) }
@@ -402,6 +404,7 @@ public static class SimulatedMigrationTarget
         + "\n" + Command("Set-CsCallQueue", Typed(new[] { "Identity" }.Concat(QueueParameters))) + """
             $pdQueue = $global:simQueues | Where-Object { $_.Identity -eq $Identity }
             if (-not $pdQueue) { throw "The call queue $Identity does not exist." }
+            if ($global:simFailUpdate) { $global:simFailUpdate = $false; throw "Simulated failure of the update of $Identity." }
             foreach ($pdKey in $PSBoundParameters.Keys) { if ($pdKey -notin 'Identity', 'ErrorAction') { $pdQueue.Settings[$pdKey] = $PSBoundParameters[$pdKey] } }
         }
         """;

@@ -96,6 +96,53 @@ public sealed class MigrationImportTests : IDisposable
     }
 
     [Fact]
+    public async Task McpImport_RecordsWhatItCreated_SoTheDeleteToolsAcceptIt()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        using var host = new McpTestHost(skipBackup: false, powerShell: tenant).Connected();
+        host.Get<ISessionManager>().UpdateTenantInfo(SimulatedMigrationTarget.TenantId, "Fabrikam AG");
+        // The backup before the change reads an empty tenant: everything the import creates is new.
+        var commands = host.Get<IPowerShellCommandService>();
+        var documentation = host.Get<IDocumentationScriptBuilder>();
+        foreach (var (script, output) in new[]
+                 {
+                     (commands.GetRetrieveTenantTopologyCommand(), "SUCCESS: Tenant topology retrieved"),
+                     (documentation.GetExportTenantInfoCommand(), $"DOCDATA_TENANT:Fabrikam AG|{SimulatedMigrationTarget.TenantId}|CH|de-DE"),
+                     (documentation.GetExportResourceAccountsCommand(), "DOCDATA_RA_START\nDOCDATA_RA_END\nDOCDATA_ASSOC_START\nDOCDATA_ASSOC_END"),
+                     (documentation.GetExportAutoAttendantsCommand(), "DOCDATA_AA_START\nDOCDATA_AA_END"),
+                     (documentation.GetExportCallQueuesCommand(), "DOCDATA_CQ_START\nDOCDATA_CQ_END"),
+                     (documentation.GetExportSchedulesCommand(), "DOCDATA_SCHED_START\nDOCDATA_SCHED_END"),
+                     (documentation.GetExportPhoneNumbersCommand(), "DOCDATA_PHONE_START\nDOCDATA_PHONE_END"),
+                     (documentation.GetExportVoiceUsersCommand(), "DOCDATA_USER_START\nDOCDATA_USER_END")
+                 })
+        {
+            var lines = string.Join("; ", output.Split('\n').Select(line => "Write-Output '" + line + "'"));
+            tenant.StandIn(candidate => candidate == script, lines);
+        }
+
+        var tools = host.Tool<MigrationTools>();
+        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        var applied = McpTestHost.Parse(await tools.ImportMigrationPackage(
+            package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+        Assert.True(applied.GetProperty("complete").GetBoolean(), applied.ToString());
+
+        // The opening-hours schedule is not listed: the auto attendant delete removes it.
+        var ledger = McpTestHost.Parse(host.Tool<HealthAndBackupTools>().CreatedObjects()).GetProperty("objects").EnumerateArray()
+            .Select(item => item.GetProperty("type").ToString() + " " + item.GetProperty("displayName").GetString())
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(
+            new[]
+            {
+                "autoAttendant Main AA", "autoAttendant Night AA", "callQueue Channel CQ", "callQueue Support CQ",
+                "holidaySchedule Christmas 2026", "m365Group Support Team",
+                "resourceAccount raaa-main@fabrikam.com", "resourceAccount racq-support@fabrikam.com"
+            },
+            ledger);
+    }
+
+    [Fact]
     public async Task McpImport_RunsNothing_WhenTheTargetChangedAfterThePlan()
     {
         var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
@@ -261,6 +308,25 @@ public sealed class MigrationImportTests : IDisposable
         Assert.Equal(2, state.Count(line => line.StartsWith("SIM queue ", StringComparison.Ordinal)));
         Assert.Single(state, line => line.StartsWith("SIM group Support Team ", StringComparison.Ordinal));
         Assert.Single(state, line => line.StartsWith("SIM attendant New Main AA ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Import_RunsTheQueueExitAgain_WhenItsUpdateFailed()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailUpdate = $true", Cancellation);
+
+        var first = await ApplyAsync(target, await CompareAsync(target, package));
+
+        Assert.StartsWith("update:", Assert.Single(first.Failed).Key, StringComparison.Ordinal);
+        var second = await CompareAsync(target, package);
+        Assert.Equal(new[] { "update" }, second.Pending.Select(step => step.Kind).Distinct());
+        Assert.DoesNotContain(second.Items, item => item.Action == MigrationImportAction.Create);
+        var outcome = await ApplyAsync(target, second);
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+        Assert.False((await CompareAsync(target, package)).CanApply);
     }
 
     [Fact]

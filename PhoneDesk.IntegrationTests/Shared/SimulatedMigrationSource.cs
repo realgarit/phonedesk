@@ -64,9 +64,11 @@ public static class SimulatedMigrationSource
         var document = MigrationPackage.ReadFolder(folder);
         var actual = Describe(document);
         Assert.True(string.Equals(ExpectedPackage, actual, StringComparison.Ordinal), "The package holds: " + actual);
+        // ReadFolder has checked that every audio file is below the package folder.
+        var root = Path.GetFullPath(folder);
         foreach (var file in document.AudioFiles.Where(file => file.Downloaded))
         {
-            Assert.Equal(Audio[file.Id], File.ReadAllBytes(Path.Combine(folder, file.PackageFile.Replace('/', Path.DirectorySeparatorChar))));
+            Assert.Equal(Audio[file.Id], File.ReadAllBytes(Path.Combine(root, file.PackageFile.Replace('/', Path.DirectorySeparatorChar))));
         }
     }
 

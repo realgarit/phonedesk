@@ -629,14 +629,17 @@ public static class MigrationPackage
     /// <exception cref="InvalidDataException">The package is not complete or was changed.</exception>
     public static MigrationPackageDocument ReadFolder(string folder)
     {
-        var file = Path.Combine(folder, FileName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        // The folder is the root of the package: everything is read from below its full path.
+        var root = Path.GetFullPath(folder);
+        var file = Path.Combine(root, FileName);
         if (!File.Exists(file))
         {
-            throw new InvalidDataException($"'{folder}' holds no {FileName}.");
+            throw new InvalidDataException($"'{root}' holds no {FileName}.");
         }
 
         var document = Deserialize(File.ReadAllText(file));
-        var problems = VerifyFiles(document, folder);
+        var problems = VerifyFiles(document, root);
         if (problems.Count > 0)
         {
             throw new InvalidDataException("The migration package is not complete: " + string.Join(" ", problems));

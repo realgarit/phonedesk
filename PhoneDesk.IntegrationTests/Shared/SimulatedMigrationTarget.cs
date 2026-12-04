@@ -164,6 +164,7 @@ public static class SimulatedMigrationTarget
         $global:simUsageSeen = @{}
         $global:simSwitchTenantAfterAttendant = $false
         $global:simGraphElsewhereOnce = $false
+        $global:simOtherSkuConsumed = 10
 
         function global:Get-CsTenant { [CmdletBinding()] param()
             [pscustomobject]@{ TenantId = $global:simTargetTenant; DisplayName = 'Fabrikam AG'; VerifiedDomains = @([pscustomobject]@{ Name = 'fabrikam.onmicrosoft.com' }, [pscustomobject]@{ Name = 'fabrikam.com' }) }
@@ -174,6 +175,7 @@ public static class SimulatedMigrationTarget
         }
         function global:Get-MgSubscribedSku { [CmdletBinding()] param([switch]$All)
             [pscustomobject]@{ SkuId = '440eaaa8-b3e0-484b-a8be-62870b9ba70a'; SkuPartNumber = 'PHONESYSTEM_VIRTUALUSER'; PrepaidUnits = [pscustomobject]@{ Enabled = 3 }; ConsumedUnits = 2 + @($global:simAccountLicenses.Values | Where-Object { $_ }).Count }
+            [pscustomobject]@{ SkuId = '06ebc4ee-1bb5-47dd-8120-11324bc54e06'; SkuPartNumber = 'SPE_E5'; PrepaidUnits = [pscustomobject]@{ Enabled = 50 }; ConsumedUnits = $global:simOtherSkuConsumed }
         }
         function global:Get-MgUser { [CmdletBinding()] param([string]$UserId, [string[]]$Property)
             if ($global:simUsers.ContainsKey($UserId.ToLowerInvariant())) { return $global:simUsers[$UserId.ToLowerInvariant()] }

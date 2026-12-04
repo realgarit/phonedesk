@@ -115,6 +115,42 @@ public sealed class MigrationImportTests : IDisposable
     }
 
     [Fact]
+    public async Task McpImport_Runs_WhenOnlyALicenseTheImportDoesNotGiveChangedAfterThePlan()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        using var host = Target(tenant);
+        var tools = host.Tool<MigrationTools>();
+        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        // Another license of the tenant is assigned meanwhile, also to an agent.
+        await tenant.ExecuteCommandAsync(
+            "$global:simOtherSkuConsumed = 11; $global:simUsers['anna@fabrikam.com'].AssignedLicenses = @([pscustomobject]@{ SkuId = '06ebc4ee-1bb5-47dd-8120-11324bc54e06' })",
+            Cancellation);
+
+        var applied = McpTestHost.Parse(await tools.ImportMigrationPackage(
+            package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+
+        Assert.True(applied.GetProperty("complete").GetBoolean(), applied.ToString());
+    }
+
+    [Fact]
+    public async Task McpImport_RunsNothing_WhenAPhoneSystemLicenseWasTakenAfterThePlan()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        using var host = Target(tenant);
+        var tools = host.Tool<MigrationTools>();
+        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        await tenant.ExecuteCommandAsync("$global:simAccountLicenses['someone-else'] = '440eaaa8-b3e0-484b-a8be-62870b9ba70a'", Cancellation);
+
+        var applied = McpTestHost.Parse(await tools.ImportMigrationPackage(
+            package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+
+        Assert.Contains("The tenant changed after this plan was made", applied.GetProperty("error").GetString());
+        Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(tenant));
+    }
+
+    [Fact]
     public async Task Compare_NamesWhatIsLeftOutAndWhatIsReused()
     {
         var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);

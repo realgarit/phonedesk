@@ -581,10 +581,43 @@ public static class MigrationImport
                 PackagePoints = MigrationPackage.FindOpenPoints(_document)
                     .Where(point => point.Code is not (MigrationPackage.UserNotFound or MigrationPackage.GroupNotFound))
                     .ToList(),
-                TargetState = JsonSerializer.Serialize(_target, ReadOptions) + "|" + JsonSerializer.Serialize(_journal.Entries),
+                TargetState = State(),
                 Steps = steps,
                 Pending = pending
             };
+        }
+
+        /// <summary>
+        /// The target as far as the plan depends on it. Of the licenses only the Phone System license
+        /// of the resource accounts counts: the other licenses of a tenant change all day and would
+        /// refuse every plan between the comparison and the run.
+        /// </summary>
+        private string State()
+        {
+            var skus = _target.Skus.Where(sku => string.Equals(sku.SkuPartNumber, PhoneSystemSku, StringComparison.OrdinalIgnoreCase)).ToList();
+            var ids = skus.Select(sku => sku.SkuId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var state = new MigrationTarget
+            {
+                TenantId = _target.TenantId,
+                GraphTenantId = _target.GraphTenantId,
+                Name = _target.Name,
+                Domains = _target.Domains,
+                Skus = skus,
+                Users = _target.Users.Select(user => new MigrationTargetUser
+                {
+                    Upn = user.Upn,
+                    Found = user.Found,
+                    Id = user.Id,
+                    UsageLocation = user.UsageLocation,
+                    SkuIds = user.SkuIds.Where(ids.Contains).ToList()
+                }).ToList(),
+                Accounts = _target.Accounts,
+                Groups = _target.Groups,
+                Attendants = _target.Attendants,
+                Queues = _target.Queues,
+                Schedules = _target.Schedules
+            };
+            return JsonSerializer.Serialize(state, ReadOptions) + "|" + JsonSerializer.Serialize(_journal.Entries);
         }
 
         // ---- users and groups ----

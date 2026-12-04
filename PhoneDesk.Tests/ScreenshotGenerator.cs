@@ -198,6 +198,8 @@ namespace PhoneDesk.Tests
             new("HolidayManager", true, "holiday-manager-retire-de.png", "holidaymanager-retire-de"),
             new("HolidayManager", true, "holiday-manager-compare-en.png", "holidaymanager-compare-en"),
             new("HolidayManager", true, "holiday-manager-compare-de.png", "holidaymanager-compare-de"),
+            new("HolidayManager", true, "holiday-manager-rename-en.png", "holidaymanager-rename-en"),
+            new("HolidayManager", true, "holiday-manager-rename-de.png", "holidaymanager-rename-de"),
             new("Profiles", true, "profiles-empty-en.png", "profiles-empty-en"),
             new("Profiles", true, "profiles-empty-de.png", "profiles-empty-de"),
             new("Profiles", true, "profiles-list-en.png", "ready-profiles-list"),
@@ -1219,6 +1221,14 @@ namespace PhoneDesk.Tests
                         holidayManager.OperationText = "25.12.2027 Weihnachten\n24.12.2027 12:00-24:00 Heiligabend Nachmittag\nG 01.08. Bundesfeier\nOstern (Datum folgt)";
                         holidayManager.CheckForDisplay();
                     }
+                    else if (scenario.Contains("-rename-", StringComparison.Ordinal))
+                    {
+                        // A schedule on two auto attendants; one menu still carries the year before.
+                        holidayManager.SelectedSchedule = holidayManager.Schedules.First(row => row.Name == "hd-contoso-2026");
+                        holidayManager.OpenRenameCommand.Execute(null);
+                        holidayManager.OperationText = "hd-contoso-festtage-2026";
+                        holidayManager.CheckForDisplay();
+                    }
                     else if (scenario.Contains("-retire-", StringComparison.Ordinal))
                     {
                         holidayManager.SelectedSchedule = holidayManager.Schedules.First(row => row.IsExpired);
@@ -1699,12 +1709,12 @@ namespace PhoneDesk.Tests
         /// <summary>Two main numbers with holidays of three years, for the Holiday Manager renders.</summary>
         private static string HolidayManagerSampleState()
         {
-            static object Flow(string id, string greeting, string action, string targetType, string target) => new
+            static object Flow(string id, string greeting, string action, string targetType, string target, string name = "flow", string menuName = "menu") => new
             {
                 id,
-                name = "flow",
+                name,
                 greetings = greeting.Length == 0 ? Array.Empty<object>() : new object[] { new { type = "TextToSpeech", text = greeting, audioFile = (object?)null } },
-                menuName = "menu",
+                menuName,
                 menuPrompts = Array.Empty<object>(),
                 options = new[]
                 {
@@ -1746,19 +1756,19 @@ namespace PhoneDesk.Tests
                         authorizedUsers = Array.Empty<string>(),
                         callFlows = new[]
                         {
-                            Flow("f1", "Wir sind heute wegen eines Feiertags nicht erreichbar. Bitte rufen Sie am nächsten Werktag wieder an.", "DisconnectCall", "", ""),
-                            Flow("f2", "Our office is closed.", "DisconnectCall", "", ""),
-                            Flow("f3", "", "TransferCallToTarget", "ExternalPstn", "tel:+41441112233")
+                            Flow("ffffffff-0000-0000-0000-000000000001", "Wir sind heute wegen eines Feiertags nicht erreichbar. Bitte rufen Sie am nächsten Werktag wieder an.", "DisconnectCall", "", "", "hd-contoso-2026", "hd-contoso-2026"),
+                            Flow("ffffffff-0000-0000-0000-000000000002", "Our office is closed.", "DisconnectCall", "", ""),
+                            Flow("ffffffff-0000-0000-0000-000000000003", "", "TransferCallToTarget", "ExternalPstn", "tel:+41441112233")
                         },
-                        associations = new[] { Link(y2026, "f1"), Link(y2024, "f2"), Link(closure, "f3") }
+                        associations = new[] { Link(y2026, "ffffffff-0000-0000-0000-000000000001"), Link(y2024, "ffffffff-0000-0000-0000-000000000002"), Link(closure, "ffffffff-0000-0000-0000-000000000003") }
                     },
                     new
                     {
                         id = branch,
                         name = "aa-contoso-branch-zurich",
                         authorizedUsers = Array.Empty<string>(),
-                        callFlows = new[] { Flow("f4", "Bitte hinterlassen Sie eine Nachricht.", "TransferCallToTarget", "SharedVoicemail", "6f1c2a9e-0d4b-4c35-9a51-2b7e0c8d1f43") },
-                        associations = new[] { Link(y2026, "f4") }
+                        callFlows = new[] { Flow("ffffffff-0000-0000-0000-000000000004", "Bitte hinterlassen Sie eine Nachricht.", "TransferCallToTarget", "SharedVoicemail", "6f1c2a9e-0d4b-4c35-9a51-2b7e0c8d1f43", "hd-contoso-2026", "Feiertage 2025") },
+                        associations = new[] { Link(y2026, "ffffffff-0000-0000-0000-000000000004") }
                     }
                 },
                 schedules = new[]

@@ -19,7 +19,8 @@ namespace PhoneDesk.ViewModels
         ReplaceGreeting,
         Attach,
         Retire,
-        CompareList
+        CompareList,
+        Rename
     }
 
     /// <summary>A holiday schedule of the tenant, as a row.</summary>
@@ -64,8 +65,8 @@ namespace PhoneDesk.ViewModels
 
     /// <summary>
     /// Holiday schedules that exist in the tenant: what callers get on them per auto attendant, and
-    /// the changes to them (other dates, another greeting, a schedule for more auto attendants,
-    /// retiring). Checks, scripts and the read-back come from <see cref="HolidayScheduleOperations"/>
+    /// the changes to them (other dates, another name, another greeting, a schedule for more auto
+    /// attendants, retiring). Checks, scripts and the read-back come from <see cref="HolidayScheduleOperations"/>
     /// and <see cref="HolidayCallHandling"/>, the same code the MCP server uses.
     /// </summary>
     public partial class HolidayManagerViewModel : ViewModelBase
@@ -134,6 +135,9 @@ namespace PhoneDesk.ViewModels
         private bool _allowNotExpired;
 
         [ObservableProperty]
+        private bool _renameCallFlows = true;
+
+        [ObservableProperty]
         private bool _canApplyOperation;
 
         public HolidayManagerViewModel(
@@ -164,6 +168,7 @@ namespace PhoneDesk.ViewModels
         public bool IsAttach => Operation == HolidayOperationKind.Attach;
         public bool IsRetire => Operation == HolidayOperationKind.Retire;
         public bool IsCompareList => Operation == HolidayOperationKind.CompareList;
+        public bool IsRename => Operation == HolidayOperationKind.Rename;
 
         /// <summary>A comparison changes nothing, so it has nothing to apply.</summary>
         public bool ShowApply => !IsCompareList;
@@ -180,6 +185,7 @@ namespace PhoneDesk.ViewModels
             OnPropertyChanged(nameof(IsAttach));
             OnPropertyChanged(nameof(IsRetire));
             OnPropertyChanged(nameof(IsCompareList));
+            OnPropertyChanged(nameof(IsRename));
             OnPropertyChanged(nameof(ShowApply));
             OnPropertyChanged(nameof(ShowOverlapOption));
         }
@@ -195,6 +201,7 @@ namespace PhoneDesk.ViewModels
         partial void OnRemoveMissingUsersChanged(bool value) => InvalidateCheck();
         partial void OnReplaceExpiredAtLimitChanged(bool value) => InvalidateCheck();
         partial void OnAllowNotExpiredChanged(bool value) => InvalidateCheck();
+        partial void OnRenameCallFlowsChanged(bool value) => InvalidateCheck();
         partial void OnSelectedTargetChanged(HolidayScheduleRow? value) => InvalidateCheck();
 
         private void InvalidateCheck()
@@ -238,6 +245,21 @@ namespace PhoneDesk.ViewModels
 
             Open(HolidayOperationKind.EditDates, GetText(UiTextKey.HolidayManagerEditDatesAction, "Change dates") + ": " + schedule.Name);
             OperationText = string.Join(Environment.NewLine, schedule.Windows.OrderBy(window => window.Start).Select(HolidayScheduleOperations.Format));
+            InvalidateCheck();
+        }
+
+        [RelayCommand]
+        private void OpenRename()
+        {
+            var schedule = _state?.FindSchedule(SelectedSchedule?.Id);
+            if (schedule is null)
+            {
+                StatusMessage = GetText(UiTextKey.HolidayManagerSelectScheduleStatus, "Select a holiday schedule first.");
+                return;
+            }
+
+            Open(HolidayOperationKind.Rename, GetText(UiTextKey.HolidayManagerRenameAction, "Rename") + ": " + schedule.Name);
+            OperationText = schedule.Name;
             InvalidateCheck();
         }
 
@@ -462,6 +484,7 @@ namespace PhoneDesk.ViewModels
             RemoveMissingUsers = false;
             ReplaceExpiredAtLimit = true;
             AllowNotExpired = false;
+            RenameCallFlows = true;
             OperationTitle = title;
             Operation = kind;
         }
@@ -592,6 +615,9 @@ namespace PhoneDesk.ViewModels
                     case HolidayOperationKind.Retire:
                         blockers = PrepareRetire(state, lines);
                         break;
+                    case HolidayOperationKind.Rename:
+                        (blockers, noChange) = PrepareRename(state, lines);
+                        break;
                     case HolidayOperationKind.CompareList:
                         PrepareComparison(state, lines);
                         OperationPreview = string.Join(Environment.NewLine, lines);
@@ -712,7 +738,10 @@ namespace PhoneDesk.ViewModels
                         ["details"] = result.Outcome == RolloutOutcome.Blocked
                             ? string.Join(" ", result.Assessment.Blockers.Select(blocker => blocker.Message))
                             : HolidayCallHandling.Describe(result.Assessment.SourceCallFlow) +
-                              (result.Assessment.ReplacedSchedule is null ? string.Empty : " (-" + result.Assessment.ReplacedSchedule.Name + ")")
+                              (result.Assessment.ReplacedSchedule is null ? string.Empty : " (-" + result.Assessment.ReplacedSchedule.Name + ")") +
+                              (result.Outcome != RolloutOutcome.Planned || result.Assessment.NewMenuName is null
+                                  ? string.Empty
+                                  : ". " + Line(UiTextKey.HolidayManagerPreviewMenuName, "Menu name: {value}.", result.Assessment.NewMenuName))
                     }));
             }
 
@@ -766,6 +795,74 @@ namespace PhoneDesk.ViewModels
             }
 
             return assessment.Blockers.Select(blocker => blocker.Message).ToList();
+        }
+
+        /// <summary>
+        /// Another name for the selected schedule, and for the call flow and the menu it has on each
+        /// auto attendant. The names are not spoken: only what Teams shows changes.
+        /// </summary>
+        private (IReadOnlyList<string> Blockers, bool NoChange) PrepareRename(HolidayCallHandlingState state, List<string> lines)
+        {
+            var request = new RenameRequest(
+                SelectedSchedule?.Id ?? string.Empty,
+                OperationText,
+                RenameCallFlows,
+                RenameCallFlows && !string.IsNullOrWhiteSpace(OperationSecondText) ? OperationSecondText : null);
+            var assessment = HolidayScheduleOperations.AssessRename(state, request);
+            if (assessment.Schedule is null)
+            {
+                return (assessment.Blockers.Select(blocker => blocker.Message).ToList(), false);
+            }
+
+            lines.Add(assessment.RenamesSchedule
+                ? GetText(
+                    UiTextKey.HolidayManagerPreviewRenameSchedule,
+                    "Schedule: {old} becomes {new}",
+                    new Dictionary<string, object?> { ["old"] = assessment.Schedule.Name, ["new"] = assessment.NewScheduleName })
+                : Line(UiTextKey.HolidayManagerPreviewRenameScheduleKept, "The schedule keeps its name: {value}", assessment.Schedule.Name));
+            foreach (var flow in assessment.CallFlows)
+            {
+                lines.Add(flow.NotRenamed is not null
+                    ? GetText(
+                        UiTextKey.HolidayManagerPreviewRenameSkipped,
+                        "{name}: not renamed. {details}",
+                        new Dictionary<string, object?> { ["name"] = flow.AutoAttendantName, ["details"] = flow.NotRenamed })
+                    : GetText(
+                        UiTextKey.HolidayManagerPreviewRenameItem,
+                        "{name}: call flow: {flow}. Menu: {menu}.",
+                        new Dictionary<string, object?>
+                        {
+                            ["name"] = flow.AutoAttendantName,
+                            ["flow"] = NameChange(flow.CallFlowName, flow.NewCallFlowName, flow.RenamesCallFlow),
+                            ["menu"] = NameChange(flow.MenuName, flow.NewMenuName, flow.RenamesMenu)
+                        }));
+            }
+
+            if (assessment.CanSave)
+            {
+                _scopeAttendants = assessment.ToSave.Select(flow => flow.AutoAttendantId).ToList();
+                _scopeSchedules = new[] { assessment.Schedule.Id };
+                _pendingScript = HolidayScheduleOperations.GetRenameCommand(assessment);
+                _approvedState = HolidayScheduleOperations.ApprovedState(assessment);
+                _verify = after => string.Join("; ", HolidayScheduleOperations.RenameLeftovers(after, assessment));
+            }
+
+            return (assessment.Blockers.Select(blocker => blocker.Message).ToList(), assessment.Blockers.Count == 0 && assessment.NoChange);
+        }
+
+        private string NameChange(string? current, string? planned, bool changes)
+        {
+            if (string.IsNullOrWhiteSpace(current))
+            {
+                return GetText(UiTextKey.HolidayManagerNone, "none");
+            }
+
+            return changes
+                ? GetText(
+                    UiTextKey.HolidayManagerPreviewRenameChange,
+                    "{old} becomes {new}",
+                    new Dictionary<string, object?> { ["old"] = current, ["new"] = planned })
+                : Line(UiTextKey.HolidayManagerPreviewRenameSame, "{value} (no change)", current);
         }
 
         /// <summary>

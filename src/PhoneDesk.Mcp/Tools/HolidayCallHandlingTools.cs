@@ -89,7 +89,7 @@ internal sealed class HolidayCallHandlingTools
         });
 
     [McpServerTool(Name = "copy_holiday_call_handling", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
-    [Description("Attaches a holiday schedule to one auto attendant with the same call handling that another holiday schedule has on that auto attendant: greeting or no greeting, audio file, menu action, transfer target, voicemail options. Use it for the holidays of a new year: create the new schedule (create_holiday_schedule), then copy the call handling of last year's schedule, once per auto attendant. All three objects are given by ID (list_holiday_schedules, holiday_call_handling). The first call reads the tenant and shows the call handling that is copied, the date ranges, every overlap with a holiday that is attached already, and what stops Teams from saving: the call flow limit and authorized users that no longer exist. With a blocker no plan is made. After the save the server reads the auto attendant again and reports whether the schedule is attached and whether the call handling is the same as the source. A schedule that is attached already is reported and not changed, so a retry is safe. CHANGES THE TENANT. Call it first without planId: it changes nothing. Show the result to the user, then call it again with the same arguments and the planId to run it.")]
+    [Description("Attaches a holiday schedule to one auto attendant with the same call handling that another holiday schedule has on that auto attendant: greeting or no greeting, audio file, menu action, transfer target, voicemail options. Use it for the holidays of a new year: create the new schedule (create_holiday_schedule), then copy the call handling of last year's schedule, once per auto attendant. The new call flow gets the name of the target schedule, and its menu name follows: the name of the source schedule in it, or the number that differs between the two schedule names (the year), is replaced, so a 2027 holiday has no menu named 2026; the first call shows both names (newCallFlow) and the source menu keeps its name. All three objects are given by ID (list_holiday_schedules, holiday_call_handling). The first call reads the tenant and shows the call handling that is copied, the date ranges, every overlap with a holiday that is attached already, and what stops Teams from saving: the call flow limit and authorized users that no longer exist. With a blocker no plan is made. After the save the server reads the auto attendant again and reports whether the schedule is attached and whether the call handling is the same as the source. A schedule that is attached already is reported and not changed, so a retry is safe. CHANGES THE TENANT. Call it first without planId: it changes nothing. Show the result to the user, then call it again with the same arguments and the planId to run it.")]
     public Task<string> CopyHolidayCallHandling(
         [Description("ID of the auto attendant.")] string autoAttendantId,
         [Description("ID of the schedule whose call handling on this auto attendant is copied, for example last year's schedule.")] string sourceScheduleId,
@@ -138,7 +138,7 @@ internal sealed class HolidayCallHandlingTools
                     status = "alreadyAttached",
                     success = true,
                     note = "The target schedule is attached to this auto attendant already. Nothing was changed.",
-                    verification = Verify(state, request, assessment.SourceCallFlow),
+                    verification = Verify(state, request, assessment.SourceCallFlow, null),
                     preview
                 };
             }
@@ -148,13 +148,14 @@ internal sealed class HolidayCallHandlingTools
             var summary =
                 $"Attach schedule '{assessment.TargetSchedule!.Name}' to auto attendant '{attendant.Name}' with the call handling of schedule " +
                 $"'{assessment.SourceSchedule?.Name ?? request.SourceScheduleId}': {HolidayCallHandling.Describe(assessment.SourceCallFlow)}." +
+                (assessment.NewMenuName is null ? string.Empty : $" The menu of the new call flow is named '{assessment.NewMenuName}' (the source menu is named '{assessment.SourceCallFlow?.MenuName}' and keeps its name).") +
                 (assessment.ReplacedSchedule is null ? string.Empty : $" Take the expired schedule '{assessment.ReplacedSchedule.Name}' off this auto attendant.") +
                 (assessment.AuthorizedUsersToRemove.Count == 0 ? string.Empty : $" Remove {assessment.AuthorizedUsersToRemove.Count} authorized user(s) that no longer exist.");
             var outcome = await _changes.PlanOrApplyAsync(
                 new ChangeRequest(
                     "CopyHolidayCallHandling",
                     attendant.Name,
-                    HolidayCallHandling.GetCopyCommand(request, assessment.AuthorizedUsersToRemove),
+                    HolidayCallHandling.GetCopyCommand(request, assessment.AuthorizedUsersToRemove, assessment.NewMenuName),
                     summary)
                 {
                     // The script holds IDs only and reads the call flow when it runs. The plan is
@@ -185,7 +186,7 @@ internal sealed class HolidayCallHandlingTools
             }
 
             var saved = await _reader.ReadAsync(new[] { request.AutoAttendantId }, true, false, cancellationToken);
-            return McpJson.With(outcome, "verification", Verify(saved, request, assessment.SourceCallFlow));
+            return McpJson.With(outcome, "verification", Verify(saved, request, assessment.SourceCallFlow, assessment.NewMenuName));
         });
 
     /// <summary>
@@ -212,7 +213,8 @@ internal sealed class HolidayCallHandlingTools
     /// Compares what the tenant holds now with what was asked for. The script prints SUCCESS on its
     /// own check; this is the second one, on the content of the call flow.
     /// </summary>
-    internal static object Verify(HolidayCallHandlingState state, CopyRequest request, CallFlowInfo? expected)
+    /// <param name="plannedMenuName">The menu name the plan gave the new call flow; null when the menu keeps the name of the source.</param>
+    internal static object Verify(HolidayCallHandlingState state, CopyRequest request, CallFlowInfo? expected, string? plannedMenuName)
     {
         var attendant = state.FindAutoAttendant(request.AutoAttendantId);
         var link = attendant?.HolidayLinkFor(request.TargetScheduleId);
@@ -229,6 +231,12 @@ internal sealed class HolidayCallHandlingTools
             sameAsSource = link is not null && flow is not null && expected is not null && differences.Count == 0,
             differences,
             callHandling = HolidayCallHandling.Describe(flow),
+            // The internal names; callers do not hear them. Null when the plan did not change the menu name.
+            callFlowName = flow?.Name,
+            menuName = flow?.MenuName,
+            menuNameAsPlanned = plannedMenuName is null || flow is null
+                ? (bool?)null
+                : string.Equals(flow.MenuName, plannedMenuName, StringComparison.Ordinal),
             callFlow = flow,
             // The authorized users the auto attendant has after the save.
             authorizedUsers = attendant?.AuthorizedUsers,
@@ -288,6 +296,16 @@ internal sealed class HolidayCallHandlingTools
                     callFlow = assessment.SourceCallFlow
                 },
             target = assessment.TargetSchedule is null ? null : ScheduleView(assessment.TargetSchedule, now, names),
+            // The internal names of the new call flow. The call flow gets the name of the target schedule.
+            newCallFlow = assessment.TargetSchedule is null || assessment.SourceCallFlow is null || assessment.AlreadyAttached
+                ? null
+                : new
+                {
+                    name = assessment.TargetSchedule.Name,
+                    menuName = assessment.NewMenuName ?? assessment.SourceCallFlow.MenuName,
+                    menuNameOfSource = assessment.SourceCallFlow.MenuName,
+                    menuNameFollowsTheSchedule = assessment.NewMenuName is not null
+                },
             overlaps = assessment.Overlaps.Select(OverlapView).ToList(),
             replaced = assessment.ReplacedSchedule is null
                 ? null

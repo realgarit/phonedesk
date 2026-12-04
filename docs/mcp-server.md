@@ -21,7 +21,7 @@ with the app; there is nothing extra to download.
 | Guided Setup | `guided_setup_status`, `guided_setup_preview`, `guided_setup_run_step`, `guided_setup_skip_step`, `guided_setup_reset`, `guided_setup_resume` |
 | Setup runs | `list_setup_runs`, `rollback_setup_run` |
 | Single operations | `create_m365_group`, `lookup_m365_group_id`, `create_resource_account`, `set_resource_account_usage_location`, `assign_resource_account_license`, `assign_phone_number`, `create_call_queue`, `create_auto_attendant`, `associate_resource_account`, `create_holiday_schedule`, `verify_auto_attendant`, `attach_holiday_schedule`, `import_audio_file` |
-| Holiday schedules that exist | `list_holiday_schedules`, `holiday_call_handling`, `copy_holiday_call_handling` |
+| Holiday schedules that exist | `list_holiday_schedules`, `holiday_call_handling`, `copy_holiday_call_handling`, `rename_holiday_schedule` |
 | Bulk | `bulk_setup_template`, `bulk_setup_preview`, `bulk_setup` |
 | Delete | `delete_call_queue`, `delete_auto_attendant`, `delete_holiday_schedule`, `delete_resource_account`, `delete_m365_group`, `release_phone_number` |
 
@@ -65,7 +65,13 @@ and take every object by its ID, never by its name.
   another schedule has there. For a new year: create the new schedule, then copy last year's call
   handling, once per auto attendant. The new call flow uses the greetings and the menu of the
   source call flow as they are, so a transfer without a greeting, an audio file and the voicemail
-  options are all kept.
+  options are all kept. The new call flow is named like the new schedule, and its menu gets a
+  name that follows the schedule: where the menu name of the source holds the name of the source
+  schedule, the name of the new schedule replaces it; in another name only the year changes
+  (`Feiertage 2026` becomes `Feiertage 2027`). The preview shows the name (`newCallFlow`), and the
+  verification reports the name Teams holds (`menuNameAsPlanned`). The menu of the source call
+  flow keeps its name. When Teams gives no copy of the menu, the schedule is attached with the
+  source menu name and the output says so; `rename_holiday_schedule` corrects the name later.
 
 Before a plan is made the server reads the auto attendant and refuses the plan when Teams would
 not save it. The result names the cause and changes nothing:
@@ -113,8 +119,9 @@ use the same checks, scripts and read-back (`HolidayScheduleOperations`).
 | Another greeting (text or audio file by ID) | `replace_holiday_greeting` | The old greeting with its audio file ID; other schedules on the same call flow |
 | One schedule for several auto attendants | `rollout_holiday_call_handling` | Each auto attendant as verified, planned or blocked |
 | Retire a schedule (take it off and delete it) | `retire_holiday_schedules` | Every link that comes off; whether its call flow goes too |
+| Another name for a schedule, its call flows and their menus | `rename_holiday_schedule` | The old and the new name of the schedule, and of the call flow and menu on each auto attendant |
 
-Rules that hold for all four:
+Rules that hold for all five:
 
 - The first call (or **Check** in the app) reads the tenant and sends nothing.
 - An approval is bound to what the check showed. When the tenant changed before the second call
@@ -131,6 +138,15 @@ Rules that hold for all four:
   stays (`uncheckedAuthorizedUsers` with its `kind`).
 - When an expired schedule is taken off an auto attendant at the call flow limit, its call flow
   goes only when no other link of the auto attendant uses it.
+- `rename_holiday_schedule` changes names only: callers do not hear them, and greetings, menu
+  options and targets stay as they are. Without `callFlowName` the call flows and menus follow
+  the schedule name as described for the copy; with it, every call flow of the schedule and its
+  menu get that name (use it for a menu that still carries last year). Omit `newName` to leave the
+  schedule name and correct the call flows only. `renameCallFlows: false` renames the schedule
+  only. A name that another schedule has is refused. A call flow that a second schedule of the
+  auto attendant uses keeps its names. The script saves the auto attendants first and the
+  schedule last: when one auto attendant fails, the schedule keeps its name and the same call
+  can run again.
 
 ### Customer profiles
 
@@ -364,7 +380,15 @@ call queue without agents. A holiday change then no longer stops:
   change touches (call flows, links, dates) and runs the change. The result names the file, says
   that the full backup failed and why (`fullBackup`), and that the rest of the tenant is not in it.
 - When that backup misses an object the change touches, nothing runs.
-- Other changes (creating objects, deleting them) still need the full backup.
+- `create_holiday_schedule` runs too: a new schedule changes no object that exists, so the list
+  of the schedules the tenant holds is written as the backup. The same list proves that the
+  schedule is new, so it is recorded as created by the server. The tool also reads the schedules
+  before the plan and creates nothing when one has the name already (`alreadyExists`).
+- Other changes (creating other objects, deleting them) still need the full backup.
+- Two warnings of the Teams module do not stop the full backup, because they say nothing about a
+  partial read: the call queue `ConferenceMode` note, and "No Distribution Lists or Users added
+  to callqueue" for a call queue without agents (for example one that sends every call to a
+  shared voicemail). Any other warning still stops it.
 - `backup_holiday_call_handling` writes such a backup on request and reports what it captured.
 - The desktop app writes the same backup before every change of the Holiday Manager page, to
   `backups` in its local data folder, and runs nothing when the file cannot be written.

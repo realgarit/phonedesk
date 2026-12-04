@@ -198,6 +198,12 @@ public sealed class CopyAssessment
 
     public CallFlowInfo? ReplacedCallFlow { get; init; }
 
+    /// <summary>
+    /// The name the menu of the new call flow gets, when the menu name of the source follows the
+    /// schedule name (<see cref="HolidayNames.Follow"/>). Null when the menu keeps the name of the source.
+    /// </summary>
+    public string? NewMenuName { get; init; }
+
     /// <summary>Another link of the auto attendant uses the call flow of the replaced schedule, so the call flow stays.</summary>
     public bool ReplacedCallFlowIsShared { get; init; }
 
@@ -403,6 +409,7 @@ public static class HolidayCallHandling
             TargetSchedule = target,
             ReplacedSchedule = replaced,
             ReplacedCallFlow = replacedFlow,
+            NewMenuName = alreadyAttached ? null : MenuNameFor(sourceFlow, source, target),
             ReplacedCallFlowIsShared = replacedFlowIsShared,
             AlreadyAttached = alreadyAttached,
             Overlaps = overlaps,
@@ -449,6 +456,19 @@ public static class HolidayCallHandling
             Blockers = blockers,
             ExpiredSchedules = expired
         };
+    }
+
+    /// <summary>The menu name of the copy when it differs from the menu name of the source; otherwise null.</summary>
+    private static string? MenuNameFor(CallFlowInfo? sourceFlow, ScheduleInfo? source, ScheduleInfo? target)
+    {
+        var current = sourceFlow?.MenuName?.Trim();
+        if (string.IsNullOrEmpty(current) || source is null || target is null)
+        {
+            return null;
+        }
+
+        var followed = HolidayNames.Follow(current, source.Name, target.Name);
+        return string.Equals(followed, current, StringComparison.Ordinal) ? null : followed;
     }
 
     private static List<ScheduleInfo> ExpiredSchedules(
@@ -574,9 +594,15 @@ public static class HolidayCallHandling
     /// Copies the call flow that the source schedule has on one auto attendant to the target
     /// schedule on the same auto attendant, saves the auto attendant once and reads it again.
     /// The script decides nothing by name and changes nothing when the target is attached already.
+    /// With <paramref name="newMenuName"/> the new call flow gets a copy of the source menu under
+    /// that name (<see cref="CopyAssessment.NewMenuName"/>); the source menu keeps its name. The
+    /// name travels as Base64, so no character of it is PowerShell code.
     /// </summary>
-    public static string GetCopyCommand(CopyRequest request, IReadOnlyList<string> authorizedUsersToRemove)
+    public static string GetCopyCommand(CopyRequest request, IReadOnlyList<string> authorizedUsersToRemove, string? newMenuName = null)
     {
+        var menu = string.IsNullOrWhiteSpace(newMenuName)
+            ? string.Empty
+            : MenuTemplate.Replace("__MENU_NAME__", Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(newMenuName.Trim())), StringComparison.Ordinal);
         var replace = string.IsNullOrWhiteSpace(request.ReplaceScheduleId)
             ? string.Empty
             : ReplaceTemplate.Replace("__REPLACE__", RequireId(request.ReplaceScheduleId, "the schedule to replace"), StringComparison.Ordinal);
@@ -587,6 +613,7 @@ public static class HolidayCallHandling
                 string.Join(", ", authorizedUsersToRemove.Select(id => "'" + RequireId(id, "an authorized user") + "'")),
                 StringComparison.Ordinal);
         return CopyTemplate
+            .Replace("__MENU_BLOCK__", menu, StringComparison.Ordinal)
             .Replace("__REPLACE_BLOCK__", replace, StringComparison.Ordinal)
             .Replace("__USERS_BLOCK__", users, StringComparison.Ordinal)
             .Replace("__AA__", RequireId(request.AutoAttendantId, "an auto attendant"), StringComparison.Ordinal)
@@ -831,7 +858,9 @@ public static class HolidayCallHandling
                 }
 
                 # The new call flow uses the menu and the greetings of the source call flow as they are.
-                $pdFlowArguments = @{ Name = [string]$pdTarget.Name; Menu = $pdSourceFlow.Menu }
+                $pdMenu = $pdSourceFlow.Menu
+        __MENU_BLOCK__
+                $pdFlowArguments = @{ Name = [string]$pdTarget.Name; Menu = $pdMenu }
                 if ($pdSourceFlow.Greetings) {
                     $pdFlowArguments['Greetings'] = @($pdSourceFlow.Greetings)
                 }
@@ -864,6 +893,41 @@ public static class HolidayCallHandling
         catch {
             Write-Host "ERROR: Failed to copy the holiday call handling: $_"
         }
+        """;
+
+    private const string MenuTemplate = """
+
+                # The menu of the new call flow gets its own name. It is a copy: the menu of the source
+                # call flow keeps its name. When no copy can be made, the new call flow uses the source
+                # menu as it is, with the old name.
+                $pdMenuName = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('__MENU_NAME__'))
+                try {
+                    $pdSourceMenu = $pdSourceFlow.Menu
+                    if ($pdSourceMenu -is [System.Management.Automation.PSCustomObject]) {
+                        $pdMenuCopy = $pdSourceMenu.PSObject.Copy()
+                    }
+                    else {
+                        $pdMenuType = $pdSourceMenu.GetType()
+                        $pdMenuCopy = $pdMenuType::new()
+                        foreach ($pdMember in $pdMenuType.GetProperties()) {
+                            if ($pdMember.CanRead -and $pdMember.CanWrite -and $pdMember.GetIndexParameters().Count -eq 0) {
+                                $pdMember.SetValue($pdMenuCopy, $pdMember.GetValue($pdSourceMenu))
+                            }
+                        }
+                    }
+                    if ($null -eq $pdMenuCopy -or [object]::ReferenceEquals($pdMenuCopy, $pdSourceMenu)) {
+                        throw "the menu could not be copied"
+                    }
+                    if (@($pdMenuCopy.MenuOptions).Count -ne @($pdSourceMenu.MenuOptions).Count -or @($pdMenuCopy.Prompts).Count -ne @($pdSourceMenu.Prompts).Count) {
+                        throw "the copy of the menu does not hold every option and prompt"
+                    }
+                    $pdMenuCopy.Name = $pdMenuName
+                    $pdMenu = $pdMenuCopy
+                }
+                catch {
+                    $pdMenu = $pdSourceFlow.Menu
+                    Write-Host "WARNING: The menu of the new call flow keeps the name '$($pdSourceFlow.Menu.Name)': $_"
+                }
         """;
 
     private const string ReplaceTemplate = """

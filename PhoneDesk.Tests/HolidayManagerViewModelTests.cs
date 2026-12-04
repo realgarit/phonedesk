@@ -316,6 +316,69 @@ namespace PhoneDesk.Tests
             Assert.True(vm.CanApplyOperation);
         }
 
+        [Fact]
+        public async Task Rename_ShowsEveryNameThenRenamesTheScheduleItsCallFlowAndItsMenu()
+        {
+            // The call flow carries the schedule name; its menu still carries the year before.
+            static string Named(string state, string flow, string menu) => state
+                .Replace("\"name\":\"call flow\"", "\"name\":\"" + flow + "\"", StringComparison.Ordinal)
+                .Replace("\"menuName\":\"menu\"", "\"menuName\":\"" + menu + "\"", StringComparison.Ordinal);
+
+            var harness = new ViewModelTestHarness();
+            var tenant = new Tenant { State = Named(Before(), "Feiertage 2026", "Feiertage 2025") };
+            tenant.Attach(harness);
+            var backups = new BackupStore();
+            var vm = CreateViewModel(harness, backups);
+            await vm.LoadCommand.ExecuteAsync(null);
+            vm.SelectedSchedule = vm.Schedules.Single(row => row.Id == Y2026);
+
+            vm.OpenRenameCommand.Execute(null);
+            Assert.True(vm.IsRename);
+            Assert.Equal("Feiertage 2026", vm.OperationText);
+
+            await vm.CheckOperationCommand.ExecuteAsync(null);
+            Assert.False(vm.CanApplyOperation);
+            Assert.Contains("There is nothing to save.", vm.OperationPreview);
+
+            vm.OperationText = "Feiertage 2027";
+            await vm.CheckOperationCommand.ExecuteAsync(null);
+            Assert.False(vm.CanApplyOperation);
+            Assert.Contains("is named 'Feiertage 2027' already", vm.OperationPreview);
+
+            vm.OperationText = "Weihnachten 2026";
+            await vm.CheckOperationCommand.ExecuteAsync(null);
+            Assert.True(vm.CanApplyOperation);
+            Assert.Contains("Schedule: Feiertage 2026 becomes Weihnachten 2026", vm.OperationPreview);
+            // The menu does not hold the schedule name and its year is not the one that changes.
+            Assert.Contains("Main AA: call flow: Feiertage 2026 becomes Weihnachten 2026. Menu: Feiertage 2025 (no change).", vm.OperationPreview);
+
+            vm.OperationSecondText = "Weihnachten 2026";
+            Assert.False(vm.CanApplyOperation);
+            await vm.CheckOperationCommand.ExecuteAsync(null);
+            Assert.Contains("Menu: Feiertage 2025 becomes Weihnachten 2026.", vm.OperationPreview);
+            Assert.Empty(tenant.Changes);
+
+            tenant.OnChange = _ => tenant.State = Named(Before(), "Weihnachten 2026", "Weihnachten 2026")
+                .Replace("\"name\":\"Feiertage 2026\"", "\"name\":\"Weihnachten 2026\"", StringComparison.Ordinal);
+            await vm.ApplyOperationCommand.ExecuteAsync(null);
+
+            var script = Assert.Single(tenant.Changes);
+            Assert.Contains("Set-CsOnlineSchedule", script);
+            Assert.DoesNotContain("Weihnachten", script);
+            Assert.Contains(Assert.Single(backups.Written).Schedules, schedule => schedule.Id == Y2026 && schedule.Name == "Feiertage 2026");
+            Assert.StartsWith("Saved. The tenant was read again and shows the change.", vm.StatusMessage);
+            Assert.Contains(vm.Schedules, row => row.Name == "Weihnachten 2026");
+
+            // The schedule only: no auto attendant is saved.
+            vm.SelectedSchedule = vm.Schedules.Single(row => row.Id == Y2027);
+            vm.OpenRenameCommand.Execute(null);
+            vm.RenameCallFlows = false;
+            vm.OperationText = "Feiertage 2028";
+            await vm.CheckOperationCommand.ExecuteAsync(null);
+            Assert.True(vm.CanApplyOperation);
+            Assert.DoesNotContain("call flow:", vm.OperationPreview);
+        }
+
         private static string Before()
             => State(
                 new[] { Link(Y2026, Flow2026), Link(Y2020, Flow2020) },

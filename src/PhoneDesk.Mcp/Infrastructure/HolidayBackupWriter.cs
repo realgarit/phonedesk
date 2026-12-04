@@ -51,6 +51,22 @@ internal sealed class HolidayBackupWriter
         return new ScopedBackupInfo(file, result.Document.AutoAttendants.Count, result.Document.Schedules.Count, result.CallFlows, result.Links);
     }
 
+    /// <summary>
+    /// The scoped backup of a change that only adds a holiday schedule: every schedule the tenant
+    /// holds right before the change. Such a change touches no object that exists, so the schedule
+    /// inventory is its whole "before". The names are handed to the caller too: they prove
+    /// afterwards that the schedule is new, which the full backup proves when it can be taken.
+    /// </summary>
+    public Func<CancellationToken, Task<ScopedBackupInfo>> ForNewSchedule(Action<IReadOnlyCollection<string>> schedulesBefore)
+        => async token =>
+        {
+            var state = await _reader.ReadAsync(null, includeAutoAttendants: false, checkAuthorizedUsers: false, token);
+            var result = HolidayBackup.Create(state, Array.Empty<string>(), state.Schedules.Select(schedule => schedule.Id), _time.GetUtcNow());
+            var file = new FileHolidayBackupStore(_environment.BackupDirectory(_tenant.TenantId)).Write(result.Document);
+            schedulesBefore(state.Schedules.Select(schedule => schedule.Name).ToList());
+            return new ScopedBackupInfo(file, 0, result.Document.Schedules.Count, 0, 0);
+        };
+
     /// <summary>The scoped backup of a change, for <see cref="ChangeRequest.ScopedBackupAsync"/>.</summary>
     public Func<CancellationToken, Task<ScopedBackupInfo>> For(IEnumerable<string?> autoAttendantIds, IEnumerable<string?> scheduleIds)
     {

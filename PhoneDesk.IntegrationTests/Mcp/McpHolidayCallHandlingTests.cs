@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using System.Text.Json;
+using PhoneDesk.Mcp;
 using PhoneDesk.Mcp.Tools;
 using PhoneDesk.Operations;
 using PhoneDesk.Services.Interfaces;
@@ -40,7 +41,8 @@ public sealed class McpHolidayCallHandlingTests
             HolidayCallHandling.GetReadCommand([AaId], includeAutoAttendants: true, checkAuthorizedUsers: true),
             HolidayCallHandling.GetReadCommand(null, includeAutoAttendants: false),
             HolidayCallHandling.GetCopyCommand(new CopyRequest(AaId, Source, Target), []),
-            HolidayCallHandling.GetCopyCommand(new CopyRequest(AaId, Source, Target, Expired), [GoneUser])
+            HolidayCallHandling.GetCopyCommand(new CopyRequest(AaId, Source, Target, Expired), [GoneUser]),
+            HolidayCallHandling.GetCopyCommand(new CopyRequest(AaId, Source, Target), [], "It's \"2027\" $menu `now`")
         };
         foreach (var script in scripts)
         {
@@ -114,6 +116,135 @@ public sealed class McpHolidayCallHandlingTests
         Assert.Contains("SUCCESS:", second);
         Assert.Equal("1", Run(shell, "Write-Host $global:pdFakeSaves").Trim());
     }
+
+    /// <summary>
+    /// The menu is copied in two ways: a property bag as the stand-ins use it, and a typed object
+    /// with a constructor, as a module returns it. Both must leave the source menu alone.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CopyScript_GivesTheNewCallFlowItsOwnMenuNameAndTheSourceMenuKeepsItsName(bool typedMenu)
+    {
+        var read = HolidayCallHandling.GetReadCommand([AaId]);
+        using var shell = PowerShell.Create();
+        Run(shell, FakeTeams);
+        if (typedMenu)
+        {
+            Run(shell, TypedMenu + "\n$global:pdFakeAa.CallFlows[0].Menu = [PdTestMenu]::new($false)");
+        }
+
+        var state = HolidayCallHandling.ParseState(Run(shell, read));
+        var request = new CopyRequest(AaId, Source, Target);
+        var assessment = HolidayCallHandling.Assess(state, request, Now);
+        Assert.Equal("Feiertage 2027", assessment.NewMenuName);
+        var expected = assessment.SourceCallFlow!;
+
+        var copy = HolidayCallHandling.GetCopyCommand(request, [], assessment.NewMenuName);
+        // The name is data, not script text.
+        Assert.DoesNotContain("Feiertage 2027", copy);
+        var output = Run(shell, copy);
+
+        Assert.Contains("SUCCESS: Schedule " + Target, output);
+        Assert.DoesNotContain("WARNING", output);
+        var after = HolidayCallHandling.ParseState(Run(shell, read)).FindAutoAttendant(AaId)!;
+        var copied = after.FindCallFlow(after.HolidayLinkFor(Target)!.CallFlowId)!;
+        Assert.Equal("Feiertage 2027", copied.Name);
+        Assert.Equal("Feiertage 2027", copied.MenuName);
+        Assert.Empty(HolidayCallHandling.Differences(expected, copied));
+        Assert.Equal("Feiertage 2026", after.FindCallFlow(after.HolidayLinkFor(Source)!.CallFlowId)!.MenuName);
+        Assert.Equal(typedMenu ? "PdTestMenu" : "PSCustomObject", Run(shell, "Write-Host $global:pdFakeAa.CallFlows[-1].Menu.GetType().Name").Trim());
+    }
+
+    [Fact]
+    public void CopyScript_KeepsTheSourceMenuWhenNoCopyCanBeMadeAndStillAttaches()
+    {
+        var read = HolidayCallHandling.GetReadCommand([AaId]);
+        using var shell = PowerShell.Create();
+        Run(shell, FakeTeams);
+        // A menu type that cannot be created without an argument.
+        Run(shell, TypedMenu + "\n$global:pdFakeAa.CallFlows[0].Menu = [PdTestMenuWithoutDefault]::new('Feiertage 2026')");
+
+        var output = Run(shell, HolidayCallHandling.GetCopyCommand(new CopyRequest(AaId, Source, Target), [], "Feiertage 2027"));
+
+        Assert.Contains("WARNING: The menu of the new call flow keeps the name 'Feiertage 2026'", output);
+        Assert.Contains("SUCCESS: Schedule " + Target, output);
+        var after = HolidayCallHandling.ParseState(Run(shell, read)).FindAutoAttendant(AaId)!;
+        Assert.Equal("Feiertage 2026", after.FindCallFlow(after.HolidayLinkFor(Target)!.CallFlowId)!.MenuName);
+        Assert.Equal("Feiertage 2026", after.FindCallFlow(after.HolidayLinkFor(Source)!.CallFlowId)!.MenuName);
+    }
+
+    [Theory]
+    [InlineData("Feiertage 2026", "Feiertage 2026", "Feiertage 2027", "Feiertage 2027")]
+    [InlineData("Feiertage 2026 Menu", "Feiertage 2026", "Feiertage 2027", "Feiertage 2027 Menu")]
+    // The schedule name is not in the name, but the year is.
+    [InlineData("Weihnachten 2026", "hd-contoso-2026", "hd-contoso-2027", "Weihnachten 2027")]
+    [InlineData("Menu 12026", "Plan 2026", "Plan 2027", "Menu 12026")]
+    [InlineData("Holiday menu", "Feiertage 2026", "Feiertage 2027", "Holiday menu")]
+    [InlineData("Ostern Menu", "Ostern 2026", "Pfingsten 2027", "Ostern Menu")]
+    // A second run finds the new name and changes nothing.
+    [InlineData("Feiertage 2027", "Feiertage", "Feiertage 2027", "Feiertage 2027")]
+    [InlineData("Feiertage", "Feiertage", "Feiertage 2027", "Feiertage 2027")]
+    [InlineData("Feiertage 2026", "Feiertage 2026", "Feiertage 2026", "Feiertage 2026")]
+    public void InternalNames_FollowTheScheduleNameOrItsYear(string current, string oldSchedule, string newSchedule, string expected)
+        => Assert.Equal(expected, HolidayNames.Follow(current, oldSchedule, newSchedule));
+
+    [Fact]
+    public async Task Copy_ShowsTheMenuNameOfTheNewCallFlowAndReportsTheNameTeamsHolds()
+    {
+        // Both call flows carry last year's menu name, as Teams returns them after a copy that kept it.
+        static string With(string state) => state.Replace("\"menuName\":\"menu\"", "\"menuName\":\"Feiertage 2026\"", StringComparison.Ordinal);
+
+        using var host = HostWith(With(BeforeCopy()));
+        var copyScript = HolidayCallHandling.GetCopyCommand(new CopyRequest(AaId, Source, Target), [], "Feiertage 2099");
+        host.PowerShell.Respond(copyScript, $"SUCCESS: Schedule {Target} is attached");
+        host.PowerShell.AfterRun = script =>
+        {
+            if (script == copyScript)
+            {
+                RespondState(host, With(AfterCopy(Greeting)));
+            }
+        };
+        var tools = host.Tool<HolidayCallHandlingTools>();
+
+        var planned = McpTestHost.Parse(await tools.CopyHolidayCallHandling(AaId, Source, Target, cancellationToken: Cancellation));
+        var names = planned.GetProperty("preview").GetProperty("newCallFlow");
+        Assert.Equal("Feiertage 2099", names.GetProperty("name").GetString());
+        Assert.Equal("Feiertage 2099", names.GetProperty("menuName").GetString());
+        Assert.Equal("Feiertage 2026", names.GetProperty("menuNameOfSource").GetString());
+        Assert.True(names.GetProperty("menuNameFollowsTheSchedule").GetBoolean());
+        Assert.Equal(copyScript, planned.GetProperty("plan").GetProperty("script").GetString());
+
+        // Teams holds the old menu name on both call flows: the save is reported, and so is the name.
+        var applied = McpTestHost.Parse(await tools.CopyHolidayCallHandling(
+            AaId, Source, Target, planId: planned.GetProperty("plan").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+        var verification = applied.GetProperty("verification");
+        Assert.True(verification.GetProperty("sameAsSource").GetBoolean());
+        Assert.Equal("Feiertage 2026", verification.GetProperty("menuName").GetString());
+        Assert.False(verification.GetProperty("menuNameAsPlanned").GetBoolean());
+    }
+
+    /// <summary>Menus as typed objects: one a module could return, and one that cannot be created without an argument.</summary>
+    private const string TypedMenu = """
+        class PdTestMenu {
+            [string]$Name = 'Feiertage 2026'
+            $Prompts
+            $MenuOptions
+            [bool]$DialByNameEnabled
+            PdTestMenu() { }
+            PdTestMenu([bool]$dialByName) {
+                $this.DialByNameEnabled = $dialByName
+                $this.MenuOptions = @([pscustomobject]@{ Action = 'TransferCallToTarget'; DtmfResponse = 'Automatic'; VoiceResponses = $null; CallTarget = [pscustomobject]@{ Id = 'tel:+41441112233'; Type = 'ExternalPstn'; EnableTranscription = $null; EnableSharedVoicemailSystemPromptSuppression = $null; CallPriority = 0 }; Prompt = $null })
+            }
+        }
+        class PdTestMenuWithoutDefault {
+            [string]$Name
+            $Prompts
+            $MenuOptions = @([pscustomobject]@{ Action = 'DisconnectCall'; DtmfResponse = 'Automatic'; VoiceResponses = $null; CallTarget = $null; Prompt = $null })
+            [bool]$DialByNameEnabled
+            PdTestMenuWithoutDefault([string]$name) { $this.Name = $name }
+        }
+        """;
 
     [Fact]
     public void CopyScript_TakesTheExpiredScheduleOffAndRemovesMissingAuthorizedUsers()
@@ -553,6 +684,76 @@ public sealed class McpHolidayCallHandlingTests
 
         Assert.False(result.GetProperty("success").GetBoolean());
         Assert.Contains("2 schedules are named", result.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task CreateSchedule_RunsOnTheListOfSchedulesWhenTheFullBackupFailsAndRecordsTheNewSchedule()
+    {
+        const string name = "hd-contoso-2027";
+        var existing = Schedule(Source, "Feiertage 2026", "2026-12-25T00:00:00", "2026-12-26T00:00:00", AaId);
+        var before = State([Flow(SourceFlow, Greeting)], [Link(Source, SourceFlow)], [existing]);
+        using var host = new McpTestHost(skipBackup: false).Connected().Configured();
+        host.Get<ConfigurationStore>().Patch(new Dictionary<string, JsonElement>
+        {
+            ["holidayTemplate.series"] = McpTestHost.Json(new[] { new { date = "2027-12-25", name = "Weihnachten" } })
+        });
+        var commands = host.Get<IPowerShellCommandService>();
+        // One query of the full snapshot warns, so the full backup cannot be taken.
+        host.PowerShell.Respond(commands.GetRetrieveTenantTopologyCommand(), "WARNING: partial read");
+        RespondState(host, before);
+        var tools = host.Tool<ProvisioningTools>();
+
+        var planned = McpTestHost.Parse(await tools.CreateHolidaySchedule(cancellationToken: Cancellation));
+        Assert.Equal("planned", planned.GetProperty("status").GetString());
+        var script = planned.GetProperty("script").GetString()!;
+        host.PowerShell.Respond(script, $"SUCCESS: Holiday schedule {name} created");
+        host.PowerShell.AfterRun = executed =>
+        {
+            if (executed == script)
+            {
+                RespondState(host, State(
+                    [Flow(SourceFlow, Greeting)],
+                    [Link(Source, SourceFlow)],
+                    [existing, Schedule(Target, name, "2027-12-25T00:00:00", "2027-12-26T00:00:00")]));
+            }
+        };
+
+        var applied = McpTestHost.Parse(await tools.CreateHolidaySchedule(planned.GetProperty("planId").GetString(), Cancellation));
+
+        Assert.Equal("applied", applied.GetProperty("status").GetString());
+        Assert.Contains(script, host.PowerShell.Executed);
+        Assert.StartsWith("failed:", applied.GetProperty("fullBackup").GetString());
+        var document = HolidayBackup.Deserialize(await File.ReadAllTextAsync(applied.GetProperty("backupFile").GetString()!, Cancellation));
+        Assert.Equal("Feiertage 2026", Assert.Single(document.Schedules).Name);
+        // The list of schedules before the change proves the schedule is new, so a delete tool accepts it later.
+        Assert.True(host.Get<CreatedObjectLedger>().Contains(McpTestHost.TenantId, TenantObjectType.HolidaySchedule, name));
+
+        // A second call finds the schedule and creates nothing.
+        var again = McpTestHost.Parse(await tools.CreateHolidaySchedule(cancellationToken: Cancellation));
+        Assert.Equal("alreadyExists", again.GetProperty("status").GetString());
+        Assert.Equal(Target, again.GetProperty("schedules")[0].GetProperty("id").GetString());
+        Assert.Single(host.PowerShell.Executed, executed => executed == script);
+    }
+
+    [Fact]
+    public async Task CreateSchedule_OnTheFallbackBackupDoesNotRecordAScheduleItCannotProveNew()
+    {
+        const string name = "hd-contoso-2027";
+        using var host = new McpTestHost(skipBackup: false).Connected().Configured();
+        host.Get<ConfigurationStore>().Patch(new Dictionary<string, JsonElement>
+        {
+            ["holidayTemplate.series"] = McpTestHost.Json(new[] { new { date = "2027-12-25", name = "Weihnachten" } })
+        });
+        host.PowerShell.Respond(host.Get<IPowerShellCommandService>().GetRetrieveTenantTopologyCommand(), "WARNING: partial read");
+        RespondState(host, State([], [], []));
+        var tools = host.Tool<ProvisioningTools>();
+
+        var planned = McpTestHost.Parse(await tools.CreateHolidaySchedule(cancellationToken: Cancellation));
+        // Someone creates a schedule with this name between the preview and the apply call.
+        RespondState(host, State([], [], [Schedule(Target, name, "2027-12-25T00:00:00", "2027-12-26T00:00:00")]));
+        await tools.CreateHolidaySchedule(planned.GetProperty("planId").GetString(), Cancellation);
+
+        Assert.False(host.Get<CreatedObjectLedger>().Contains(McpTestHost.TenantId, TenantObjectType.HolidaySchedule, name));
     }
 
     private static string BeforeCopy()

@@ -62,7 +62,7 @@
                 <Grid Grid.Row="1" Margin="24,0,24,8" ColumnDefinitions="*,*" ColumnSpacing="16" IsVisible="{Binding IsLoaded}">
                     <Border Grid.Column="0" Classes="sunken" Padding="16">
                         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
-                            <TextBlock Grid.Row="0" Text="{loc:Translate Key=HolidayManagerSchedulesTitle}" FontSize="18" FontWeight="SemiBold"/>
+                            <TextBlock Grid.Row="0" Text="{loc:Translate Key=HolidayManagerSchedulesTitle}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                             <ListBox Grid.Row="1" x:Name="ScheduleList" ItemsSource="{Binding Schedules}" SelectedItem="{Binding SelectedSchedule}"
                                      Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                                 <ListBox.ItemTemplate>
@@ -81,14 +81,21 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <WrapPanel Grid.Row="2" Orientation="Horizontal" IsEnabled="{Binding !IsBusy}">
-                                <Button Command="{Binding OpenEditDatesCommand}" Classes="IconText" Margin="0,0,8,0">
+                            <!-- Three buttons wrap in a narrow window: the row gap is taken back below the last row. -->
+                            <WrapPanel Grid.Row="2" Orientation="Horizontal" IsEnabled="{Binding !IsBusy}" Margin="0,0,0,-8">
+                                <Button Command="{Binding OpenEditDatesCommand}" Classes="IconText" Margin="0,0,8,8">
                                     <StackPanel Orientation="Horizontal">
                                         <fi:SymbolIcon Symbol="CalendarEdit"/>
                                         <TextBlock Text="{loc:Translate Key=HolidayManagerEditDatesAction}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
-                                <Button Command="{Binding OpenRetireCommand}" Classes="IconText">
+                                <Button Command="{Binding OpenRenameCommand}" Classes="IconText" Margin="0,0,8,8">
+                                    <StackPanel Orientation="Horizontal">
+                                        <fi:SymbolIcon Symbol="Rename"/>
+                                        <TextBlock Text="{loc:Translate Key=HolidayManagerRenameAction}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{Binding OpenRetireCommand}" Classes="IconText" Margin="0,0,0,8">
                                     <StackPanel Orientation="Horizontal">
                                         <fi:SymbolIcon Symbol="Delete"/>
                                         <TextBlock Text="{loc:Translate Key=HolidayManagerRetireAction}" VerticalAlignment="Center"/>
@@ -100,7 +107,7 @@
 
                     <Border Grid.Column="1" Classes="sunken" Padding="16">
                         <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="10">
-                            <TextBlock Grid.Row="0" Text="{loc:Translate Key=HolidayManagerAttendantTitle}" FontSize="18" FontWeight="SemiBold"/>
+                            <TextBlock Grid.Row="0" Text="{loc:Translate Key=HolidayManagerAttendantTitle}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                             <ComboBox Grid.Row="1" ItemsSource="{Binding AutoAttendants}" SelectedItem="{Binding SelectedAutoAttendant}"
                                       HorizontalAlignment="Stretch"/>
                             <TextBlock Grid.Row="2" Text="{Binding AttendantSummary}" FontSize="12" TextWrapping="Wrap"
@@ -123,14 +130,14 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <WrapPanel Grid.Row="4" Orientation="Horizontal" IsEnabled="{Binding !IsBusy}">
-                                <Button Command="{Binding OpenReplaceGreetingCommand}" Classes="IconText" Margin="0,0,8,0">
+                            <WrapPanel Grid.Row="4" Orientation="Horizontal" IsEnabled="{Binding !IsBusy}" Margin="0,0,0,-8">
+                                <Button Command="{Binding OpenReplaceGreetingCommand}" Classes="IconText" Margin="0,0,8,8">
                                     <StackPanel Orientation="Horizontal">
                                         <fi:SymbolIcon Symbol="Speaker2"/>
                                         <TextBlock Text="{loc:Translate Key=HolidayManagerReplaceGreetingAction}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
-                                <Button Command="{Binding OpenAttachCommand}" Classes="IconText">
+                                <Button Command="{Binding OpenAttachCommand}" Classes="IconText" Margin="0,0,0,8">
                                     <StackPanel Orientation="Horizontal">
                                         <fi:SymbolIcon Symbol="Copy"/>
                                         <TextBlock Text="{loc:Translate Key=HolidayManagerAttachAction}" VerticalAlignment="Center"/>
@@ -153,7 +160,7 @@
             </Grid>
         </Border>
 
-        <!-- One dialog for the four changes: inputs, a check that sends nothing, then Apply. -->
+        <!-- One dialog for every change: inputs, a check that sends nothing, then Apply. -->
         <Border IsVisible="{Binding ShowOperationDialog}" Background="#80000000" ZIndex="1000">
             <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Border Classes="dialog" Width="760" MaxHeight="640" Margin="16">
@@ -165,6 +172,17 @@
                                     <TextBlock Text="{loc:Translate Key=HolidayManagerDatesLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     <TextBox Text="{Binding OperationText}" AcceptsReturn="True" MinHeight="110" MaxHeight="180" TextWrapping="NoWrap"/>
                                     <TextBlock Text="{loc:Translate Key=HolidayManagerDatesHint}" FontSize="11" Opacity="0.7" TextWrapping="Wrap"/>
+                                </StackPanel>
+
+                                <StackPanel Spacing="4" IsVisible="{Binding IsRename}">
+                                    <TextBlock Text="{loc:Translate Key=HolidayManagerRenameNameLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBox Text="{Binding OperationText}"/>
+                                    <CheckBox IsChecked="{Binding RenameCallFlows}" Margin="0,6,0,0">
+                                        <TextBlock Text="{loc:Translate Key=HolidayManagerRenameCallFlowsOption}" TextWrapping="Wrap"/>
+                                    </CheckBox>
+                                    <TextBlock Text="{loc:Translate Key=HolidayManagerRenameCallFlowNameLabel}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    <TextBox Text="{Binding OperationSecondText}" IsEnabled="{Binding RenameCallFlows}"/>
+                                    <TextBlock Text="{loc:Translate Key=HolidayManagerRenameHint}" FontSize="11" Opacity="0.7" TextWrapping="Wrap"/>
                                 </StackPanel>
 
                                 <StackPanel Spacing="4" IsVisible="{Binding IsCompareList}">

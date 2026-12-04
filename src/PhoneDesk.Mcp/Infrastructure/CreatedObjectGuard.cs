@@ -48,18 +48,23 @@ internal sealed class CreatedObjectGuard
     /// prove the object is new, or when the backup already contains it.
     /// </summary>
     public void Claim(TenantObjectType type, string name, string operation, string? output)
-        => Claim(type, name, operation, output, provenByItsOwnOutputLine: false);
+        => Claim(type, name, operation, output, provenByItsOwnOutputLine: false, namesBefore: null);
 
     /// <param name="provenByItsOwnOutputLine">
     /// True when the caller found this object's own "created" line in the output. A "reused" line
     /// for another object in the same output then says nothing about this one.
     /// </param>
-    private void Claim(TenantObjectType type, string name, string operation, string? output, bool provenByItsOwnOutputLine)
+    /// <param name="namesBefore">
+    /// The names of the objects of this type that the tenant held right before the change, read
+    /// for the scoped backup of the change. They prove that an object is new when the full backup
+    /// could not be taken. Null when there is no such list.
+    /// </param>
+    private void Claim(
+        TenantObjectType type, string name, string operation, string? output, bool provenByItsOwnOutputLine, IReadOnlyCollection<string>? namesBefore)
     {
         if (string.IsNullOrWhiteSpace(name) ||
             (!provenByItsOwnOutputLine && ReusedExistingObject(output)) ||
-            _tenant.BaselineSnapshot is not { } baseline ||
-            ExistedIn(baseline, type, name))
+            !ProvenNew(type, name, namesBefore))
         {
             return;
         }
@@ -95,16 +100,19 @@ internal sealed class CreatedObjectGuard
     /// still show that the object did not exist before.
     /// </summary>
     public Task ClaimProvenAsync(TenantObjectType type, string name, string operation, string? output, CancellationToken cancellationToken)
-        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: true, cancellationToken);
+        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: true, null, cancellationToken);
 
     /// <summary>Records a created object and stores its immutable ID when the tenant already shows it.</summary>
-    public Task ClaimAsync(TenantObjectType type, string name, string operation, string? output, CancellationToken cancellationToken)
-        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: false, cancellationToken);
+    public Task ClaimAsync(
+        TenantObjectType type, string name, string operation, string? output, CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? namesBefore = null)
+        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: false, namesBefore, cancellationToken);
 
     private async Task ClaimAndStoreIdAsync(
-        TenantObjectType type, string name, string operation, string? output, bool provenByItsOwnOutputLine, CancellationToken cancellationToken)
+        TenantObjectType type, string name, string operation, string? output, bool provenByItsOwnOutputLine,
+        IReadOnlyCollection<string>? namesBefore, CancellationToken cancellationToken)
     {
-        Claim(type, name, operation, output, provenByItsOwnOutputLine);
+        Claim(type, name, operation, output, provenByItsOwnOutputLine, namesBefore);
         if (type == TenantObjectType.M365Group || !_ledger.Contains(_tenant.TenantId, type, name))
         {
             return;
@@ -154,7 +162,8 @@ internal sealed class CreatedObjectGuard
     /// needs its own "created" line with the object ID in the output.
     /// </summary>
     public async Task ClaimAfterFailureAsync(
-        TenantObjectType type, string name, string operation, Services.OperationResult<string> result, CancellationToken cancellationToken)
+        TenantObjectType type, string name, string operation, Services.OperationResult<string> result, CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? namesBefore = null)
     {
         var text = result.RawOutput + "\n" + result.ErrorMessage;
         if (ReusedExistingObject(text))
@@ -173,7 +182,7 @@ internal sealed class CreatedObjectGuard
             var ids = await FindObjectIdsAsync(type, name, cancellationToken);
             if (ids.Count > 0)
             {
-                Claim(type, name, operation, text);
+                Claim(type, name, operation, text, provenByItsOwnOutputLine: false, namesBefore);
                 TryStoreObjectId(type, name, ids);
             }
         }
@@ -354,6 +363,16 @@ internal sealed class CreatedObjectGuard
             .Select(fields => (fields[0].Trim(), fields[1].Trim(), fields[2].Trim(), fields[3].Trim()))
             .ToList();
     }
+
+    /// <summary>
+    /// True when there is proof that the object did not exist before the change: the full backup
+    /// of the session does not hold it or, when that backup could not be taken, the list of names
+    /// read right before the change does not hold it. Without either there is no proof.
+    /// </summary>
+    private bool ProvenNew(TenantObjectType type, string name, IReadOnlyCollection<string>? namesBefore)
+        => _tenant.BaselineSnapshot is { } baseline
+            ? !ExistedIn(baseline, type, name)
+            : namesBefore is not null && !namesBefore.Any(item => SameName(item, name));
 
     private static bool ExistedIn(TopologySnapshotDocument snapshot, TenantObjectType type, string name)
         => type switch

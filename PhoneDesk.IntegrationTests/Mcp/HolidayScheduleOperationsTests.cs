@@ -83,7 +83,8 @@ public sealed class HolidayScheduleOperationsTests
             HolidayScheduleOperations.GetSetDatesCommand(Y2027, before.FindSchedule(Y2027)!.Windows, HolidayScheduleOperations.ParseWindows("2027-12-24 12:00 to 2027-12-25 00:00\n2027-12-31 to 2028-01-02")),
             HolidayScheduleOperations.GetSetGreetingCommand(new GreetingChange(AaId, Y2026, "It's \"closed\" $today `now`", null)),
             HolidayScheduleOperations.GetSetGreetingCommand(new GreetingChange(AaId, Y2026, null, Audio)),
-            HolidayScheduleOperations.GetRetireCommand(HolidayScheduleOperations.AssessRetire(before, new[] { Y2020 }, Now, false))
+            HolidayScheduleOperations.GetRetireCommand(HolidayScheduleOperations.AssessRetire(before, new[] { Y2020 }, Now, false)),
+            HolidayScheduleOperations.GetRenameCommand(HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, "It's \"closed\" $today `now`")))
         };
         foreach (var script in scripts)
         {
@@ -556,6 +557,181 @@ public sealed class HolidayScheduleOperationsTests
         var nothingLeft = McpTestHost.Parse(await tools.RolloutHolidayCallHandling(Y2027, items, cancellationToken: Cancellation));
         Assert.Equal("alreadyAttached", nothingLeft.GetProperty("status").GetString());
     }
+
+    [Fact]
+    public void Rename_RenamesTheCallFlowAndItsMenuAndTheScheduleAndRefusesAStalePreview()
+    {
+        var before = Read(McpHolidayCallHandlingTests.RunPowerShell(Fakes, ReadScript));
+        var assessment = HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, "Weihnachten 2026 / Noël"));
+        Assert.True(assessment.CanSave, string.Join(" ", assessment.Blockers.Select(blocker => blocker.Message)));
+        Assert.True(assessment.RenamesSchedule);
+        var flow = Assert.Single(assessment.CallFlows);
+        Assert.Equal("Feiertage 2026", flow.CallFlowName);
+        Assert.Equal("Weihnachten 2026 / Noël", flow.NewCallFlowName);
+        Assert.Equal("Weihnachten 2026 / Noël", flow.NewMenuName);
+
+        var script = HolidayScheduleOperations.GetRenameCommand(assessment);
+        // The names are data, not script text.
+        Assert.DoesNotContain("Weihnachten", script);
+        Assert.DoesNotContain("Feiertage", script);
+        var output = McpHolidayCallHandlingTests.RunPowerShell(Fakes, script, ReadScript);
+
+        Assert.Contains("RENAMED: " + AaId, output);
+        Assert.Contains("SUCCESS: The names of schedule " + Y2026, output);
+        var after = Read(output);
+        Assert.Equal("Weihnachten 2026 / Noël", after.FindSchedule(Y2026)!.Name);
+        var saved = after.FindAutoAttendant(AaId)!.FindCallFlow(Flow2026)!;
+        Assert.Equal("Weihnachten 2026 / Noël", saved.Name);
+        Assert.Equal("Weihnachten 2026 / Noël", saved.MenuName);
+        Assert.Empty(HolidayScheduleOperations.RenameLeftovers(after, assessment));
+        // Callers get what they got before, and the other holiday keeps its names.
+        Assert.Empty(HolidayCallHandling.Differences(before.FindAutoAttendant(AaId)!.FindCallFlow(Flow2026)!, saved));
+        Assert.Equal("Feiertage 2020", after.FindAutoAttendant(AaId)!.FindCallFlow(Flow2020)!.MenuName);
+        Assert.Equal("Feiertage 2020", after.FindSchedule(Y2020)!.Name);
+
+        // The same script again: the schedule no longer has the name the preview showed.
+        var stale = McpHolidayCallHandlingTests.RunPowerShell(Fakes, script, script);
+        Assert.Contains("as the preview showed. Nothing was changed.", stale);
+    }
+
+    [Fact]
+    public void Rename_WithACallFlowNameOnlyRepairsTheNamesAndTheScheduleKeepsItsName()
+    {
+        // A copy of an earlier version: the call flow of the 2026 holiday still carries another year in its menu.
+        const string leftover = "$global:pdFakeAa.CallFlows[0].Menu.Name = 'Feiertage 2025'\n";
+        var before = Read(McpHolidayCallHandlingTests.RunPowerShell(Fakes, leftover, ReadScript));
+        var assessment = HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, null, CallFlowName: "Feiertage 2026"));
+        Assert.True(assessment.CanSave);
+        Assert.False(assessment.RenamesSchedule);
+        var flow = Assert.Single(assessment.ToSave);
+        Assert.False(flow.RenamesCallFlow);
+        Assert.True(flow.RenamesMenu);
+
+        var output = McpHolidayCallHandlingTests.RunPowerShell(Fakes, leftover, HolidayScheduleOperations.GetRenameCommand(assessment), ReadScript);
+
+        var after = Read(output);
+        Assert.Equal("Feiertage 2026", after.FindSchedule(Y2026)!.Name);
+        Assert.Equal("Feiertage 2026", after.FindAutoAttendant(AaId)!.FindCallFlow(Flow2026)!.MenuName);
+        Assert.Empty(HolidayScheduleOperations.RenameLeftovers(after, assessment));
+
+        // Nothing is left to do.
+        Assert.True(HolidayScheduleOperations.AssessRename(after, new RenameRequest(Y2026, null, CallFlowName: "Feiertage 2026")).NoChange);
+    }
+
+    [Fact]
+    public void Rename_KeepsTheScheduleNameWhenAnAutoAttendantCannotBeSaved()
+    {
+        const string saveFails = "function global:Set-CsAutoAttendant { [CmdletBinding()] param($Instance) throw 'Teams refused the save' }\n";
+        var before = Read(McpHolidayCallHandlingTests.RunPowerShell(Fakes, ReadScript));
+        var assessment = HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, "Weihnachten 2026"));
+
+        var output = McpHolidayCallHandlingTests.RunPowerShell(Fakes, saveFails, HolidayScheduleOperations.GetRenameCommand(assessment), ReadScript);
+
+        Assert.Contains("NOTRENAMED: " + AaId + " Teams refused the save", output);
+        Assert.Contains("ERROR: Failed to rename the holiday schedule: 1 of 1 auto attendant(s) were not saved. The schedule keeps its name.", output);
+        Assert.DoesNotContain("SUCCESS: The names", output);
+        Assert.Equal("Feiertage 2026", Read(output).FindSchedule(Y2026)!.Name);
+    }
+
+    [Fact]
+    public void RenameCheck_RefusesANameInUseAndOpeningHoursAndLeavesASharedCallFlow()
+    {
+        var before = Read(McpHolidayCallHandlingTests.RunPowerShell(Fakes, ReadScript));
+
+        Assert.Equal("nameInUse", Assert.Single(HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, "feiertage 2027")).Blockers).Code);
+        Assert.Contains(HolidayScheduleOperations.AssessRename(before, new RenameRequest(Hours, "Hours")).Blockers, blocker => blocker.Code == "notAHolidaySchedule");
+        Assert.Equal("invalidName", Assert.Single(HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, "Feiertage\n2026")).Blockers).Code);
+        Assert.Equal("callFlowNameWithoutRename", Assert.Single(
+            HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, null, RenameCallFlows: false, CallFlowName: "x")).Blockers).Code);
+        Assert.True(HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, " Feiertage 2026 ")).NoChange);
+        Assert.Throws<ArgumentException>(() => HolidayScheduleOperations.GetRenameCommand(
+            HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, "Feiertage 2026"))));
+
+        // The schedule only: no auto attendant is part of the change.
+        var scheduleOnly = HolidayScheduleOperations.AssessRename(before, new RenameRequest(Y2026, "Weihnachten 2026", RenameCallFlows: false));
+        Assert.True(scheduleOnly.CanSave);
+        Assert.Empty(scheduleOnly.CallFlows);
+
+        // Two schedules of one auto attendant on one call flow: its names stay, the schedule is renamed.
+        var shared = Read(State(
+            new[] { Attendant(AaId, "Main AA", new[] { Link(Y2026, Flow2026), Link(Y2027, Flow2026) }, new[] { NamedFlow(Flow2026, "Feiertage 2026", "Feiertage 2026") }) },
+            new[]
+            {
+                Schedule(Y2026, "Feiertage 2026", "2026-12-25T00:00:00", "2026-12-26T00:00:00", AaId),
+                Schedule(Y2027, "Feiertage 2027", "2027-12-25T00:00:00", "2027-12-26T00:00:00", AaId)
+            }));
+        var sharedFlow = HolidayScheduleOperations.AssessRename(shared, new RenameRequest(Y2026, "Weihnachten 2026"));
+        Assert.True(sharedFlow.CanSave);
+        Assert.Empty(sharedFlow.ToSave);
+        Assert.Contains("uses the same call flow", Assert.Single(sharedFlow.CallFlows).NotRenamed);
+    }
+
+    [Fact]
+    public async Task RenameTool_ShowsEveryNameSavesAndReportsWhatTeamsHolds()
+    {
+        string TenantWith(string schedule, string flow, string menu) => State(
+            new[] { Attendant(AaId, "Main AA", new[] { Link(Y2027, NewFlow) }, new[] { NamedFlow(NewFlow, flow, menu) }) },
+            new[] { Schedule(Y2027, schedule, "2027-12-25T00:00:00", "2027-12-26T00:00:00", AaId) });
+
+        // The schedule was renamed by hand; its call flow and menu still carry last year's name.
+        var before = TenantWith("Feiertage 2027", "Feiertage 2027", "Feiertage 2026");
+        using var host = McpHolidayCallHandlingTests.HostWith(before);
+        RespondState(host, before);
+        var tools = host.Tool<HolidayChangeTools>();
+
+        var planned = McpTestHost.Parse(await tools.RenameHolidaySchedule(Y2027, "Weihnachten 2027", cancellationToken: Cancellation));
+        var preview = planned.GetProperty("preview");
+        Assert.Equal("Weihnachten 2027", preview.GetProperty("schedule").GetProperty("newName").GetString());
+        var flowPreview = preview.GetProperty("callFlows")[0];
+        Assert.Equal("Weihnachten 2027", flowPreview.GetProperty("newCallFlowName").GetString());
+        // The menu does not hold the schedule name, so only its year could follow; the year is the same.
+        Assert.Equal("Feiertage 2026", flowPreview.GetProperty("newMenuName").GetString());
+        var script = planned.GetProperty("plan").GetProperty("script").GetString()!;
+        Assert.DoesNotContain(script, host.PowerShell.Executed);
+
+        // With a name for the call flows the menu gets it too.
+        var withName = McpTestHost.Parse(await tools.RenameHolidaySchedule(Y2027, "Weihnachten 2027", callFlowName: "Weihnachten 2027", cancellationToken: Cancellation));
+        Assert.Equal("Weihnachten 2027", withName.GetProperty("preview").GetProperty("callFlows")[0].GetProperty("newMenuName").GetString());
+        var fullScript = withName.GetProperty("plan").GetProperty("script").GetString()!;
+        host.PowerShell.Respond(fullScript, "RENAMED: " + AaId + "\nSUCCESS: The names of schedule were changed");
+        host.PowerShell.AfterRun = executed =>
+        {
+            if (executed == fullScript)
+            {
+                // Teams saved the schedule and the call flow, and kept the old menu name.
+                RespondState(host, TenantWith("Weihnachten 2027", "Weihnachten 2027", "Feiertage 2026"));
+            }
+        };
+
+        var applied = McpTestHost.Parse(await tools.RenameHolidaySchedule(
+            Y2027, "Weihnachten 2027", callFlowName: "Weihnachten 2027",
+            planId: withName.GetProperty("plan").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+        Assert.Equal("applied", applied.GetProperty("status").GetString());
+        var verification = applied.GetProperty("verification");
+        Assert.False(verification.GetProperty("namesAsPlanned").GetBoolean());
+        Assert.Equal("Main AA: the menu is named 'Feiertage 2026'", verification.GetProperty("notAsPlanned")[0].GetString());
+        Assert.Equal("Weihnachten 2027", verification.GetProperty("scheduleName").GetString());
+
+        RespondState(host, TenantWith("Weihnachten 2027", "Weihnachten 2027", "Weihnachten 2027"));
+        var noChange = McpTestHost.Parse(await tools.RenameHolidaySchedule(Y2027, "Weihnachten 2027", callFlowName: "Weihnachten 2027", cancellationToken: Cancellation));
+        Assert.Equal("noChange", noChange.GetProperty("status").GetString());
+
+        var refused = McpTestHost.Parse(await tools.RenameHolidaySchedule("Weihnachten 2027", "x", cancellationToken: Cancellation));
+        Assert.Contains("is not the ID of a schedule", refused.GetProperty("error").GetString());
+    }
+
+    private static object NamedFlow(string id, string name, string menuName)
+        => new
+        {
+            id,
+            name,
+            greetings = Array.Empty<object>(),
+            menuName,
+            menuPrompts = Array.Empty<object>(),
+            options = Array.Empty<object>(),
+            forceListenMenu = false,
+            dialByName = false
+        };
 
     private static void RespondState(McpTestHost host, string state, params string[] attendantIds)
     {

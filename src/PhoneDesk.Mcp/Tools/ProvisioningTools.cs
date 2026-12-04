@@ -280,7 +280,7 @@ internal sealed class ProvisioningTools
         });
 
     [McpServerTool(Name = "create_holiday_schedule", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
-    [Description("Creates the holiday schedule from the holiday entries of the configuration (holidayTemplate.series). Fill the series first: swiss_holidays_apply for the public holidays of a Swiss canton, configuration_update for other dates." + ChangeNote)]
+    [Description("Creates the holiday schedule from the holiday entries of the configuration (holidayTemplate.series). Fill the series first: swiss_holidays_apply for the public holidays of a Swiss canton, configuration_update for other dates. The first call reads the schedules of the tenant: when one has the name already, it is reported with its ID and nothing is created, so a retry makes no second schedule. A new schedule changes no object that exists, so when the full tenant backup cannot be taken (one query of the snapshot warns), the list of the schedules the tenant holds is written as the backup and the schedule is created all the same; the result names the backup that was used." + ChangeNote)]
     public Task<string> CreateHolidaySchedule(
         [Description(PlanIdDescription)] string? planId = null,
         CancellationToken cancellationToken = default)
@@ -294,10 +294,43 @@ internal sealed class ProvisioningTools
             }
 
             var name = Pick(null, variables.HolidayName, "holiday schedule name");
+
+            // The script does not look for a schedule with this name: a second run would make a second one.
+            var existing = (await _holidays.ReadAsync(null, includeAutoAttendants: false, checkAuthorizedUsers: false, cancellationToken)).Schedules
+                .Where(item => string.Equals(item.Name.Trim(), name, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (existing.Count > 0)
+            {
+                return new
+                {
+                    status = "alreadyExists",
+                    success = true,
+                    note = $"The tenant has a schedule named '{name}' already. Nothing was changed.",
+                    schedules = existing.Select(item => new
+                    {
+                        id = item.Id,
+                        name = item.Name,
+                        dateRanges = item.Windows.OrderBy(window => window.Start).Select(HolidayScheduleOperations.Format).ToList()
+                    }).ToList()
+                };
+            }
+
+            const string operation = "CreateHolidaySeries";
+            IReadOnlyCollection<string>? schedulesBefore = null;
             return await _changes.PlanOrApplyAsync(
-                Creating(TenantObjectType.HolidaySchedule, name, "CreateHolidaySeries",
+                new ChangeRequest(operation, name,
                     _commands.GetCreateHolidaySeriesFromEntriesCommand(name, variables.HolidaySeries),
-                    $"Create holiday schedule '{name}' with {variables.HolidaySeries.Count} date(s)."),
+                    $"Create holiday schedule '{name}' with {variables.HolidaySeries.Count} date(s).")
+                {
+                    // A new schedule touches no object that exists. When the full tenant backup cannot be
+                    // taken, the list of the schedules the tenant holds is the backup, and the proof
+                    // that this schedule is new.
+                    ScopedBackupAsync = _backups.ForNewSchedule(names => schedulesBefore = names),
+                    OnSuccessAsync = (result, token) =>
+                        _guard.ClaimAsync(TenantObjectType.HolidaySchedule, name, operation, result.RawOutput, token, schedulesBefore),
+                    OnFailureAsync = (result, token) =>
+                        _guard.ClaimAfterFailureAsync(TenantObjectType.HolidaySchedule, name, operation, result, token, schedulesBefore)
+                },
                 planId,
                 cancellationToken);
         });

@@ -87,6 +87,58 @@ public sealed class RetireAssessment
     public bool CanSave => Blockers.Count == 0 && Remaining.Count > 0;
 }
 
+/// <summary>
+/// Another name for a holiday schedule, and for the call flow and the menu it has on each auto
+/// attendant. Without <see cref="NewName"/> the schedule keeps its name and only the call flows change.
+/// </summary>
+/// <param name="CallFlowName">
+/// The name every holiday call flow of the schedule and its menu get. Null to let them follow the
+/// schedule name (<see cref="HolidayNames.Follow"/>).
+/// </param>
+public sealed record RenameRequest(string ScheduleId, string? NewName, bool RenameCallFlows = true, string? CallFlowName = null);
+
+/// <summary>The holiday call flow of a schedule on one auto attendant: the names it has and the names it gets.</summary>
+/// <param name="NotRenamed">Why this call flow is left as it is; null when it can be renamed.</param>
+public sealed record CallFlowRename(
+    string AutoAttendantId,
+    string AutoAttendantName,
+    string CallFlowId,
+    string CallFlowName,
+    string NewCallFlowName,
+    string? MenuName,
+    string? NewMenuName,
+    string? NotRenamed = null)
+{
+    public bool RenamesCallFlow => NotRenamed is null && !string.Equals(CallFlowName.Trim(), NewCallFlowName, StringComparison.Ordinal);
+
+    public bool RenamesMenu => NotRenamed is null && NewMenuName is not null && !string.Equals(MenuName?.Trim(), NewMenuName, StringComparison.Ordinal);
+
+    public bool Changes => RenamesCallFlow || RenamesMenu;
+}
+
+/// <summary>What a rename would do. Nothing is changed by the check.</summary>
+public sealed class RenameAssessment
+{
+    public ScheduleInfo? Schedule { get; init; }
+
+    /// <summary>The name the schedule has after the change; its current name when it keeps it.</summary>
+    public string NewScheduleName { get; init; } = string.Empty;
+
+    public bool RenamesSchedule { get; init; }
+
+    /// <summary>One entry per auto attendant that uses the schedule as a holiday. Empty when the call flows are not part of the change.</summary>
+    public IReadOnlyList<CallFlowRename> CallFlows { get; init; } = Array.Empty<CallFlowRename>();
+
+    public IReadOnlyList<HolidayBlocker> Blockers { get; init; } = Array.Empty<HolidayBlocker>();
+
+    /// <summary>The call flows that get another name. Only these auto attendants are saved.</summary>
+    public IReadOnlyList<CallFlowRename> ToSave => CallFlows.Where(flow => flow.Changes).ToList();
+
+    public bool NoChange => !RenamesSchedule && ToSave.Count == 0;
+
+    public bool CanSave => Blockers.Count == 0 && !NoChange && Schedule is not null;
+}
+
 /// <summary>One auto attendant of a rollout: the schedule whose call handling it copies, and an expired schedule to take off.</summary>
 public sealed record RolloutItem(string AutoAttendantId, string SourceScheduleId, string? ReplaceScheduleId = null);
 
@@ -122,8 +174,8 @@ public sealed class RolloutItemResult
 }
 
 /// <summary>
-/// Changes to holiday schedules that exist in the tenant: other dates, another greeting, retiring
-/// expired schedules, and attaching one schedule to several auto attendants. Each operation has a
+/// Changes to holiday schedules that exist in the tenant: other dates, another name, another
+/// greeting, retiring expired schedules, and attaching one schedule to several auto attendants. Each operation has a
 /// check (nothing is sent), a script that takes object IDs only, and a state text that binds an
 /// approval to what the check showed. Both heads use the same three parts.
 /// </summary>
@@ -365,6 +417,177 @@ public static class HolidayScheduleOperations
             .Replace("__SCHEDULE__", HolidayCallHandling.RequireId(change.ScheduleId, "a schedule"), StringComparison.Ordinal);
     }
 
+    // ---- rename ------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Checks another name for a holiday schedule and for the call flow and menu it has on each
+    /// auto attendant. A call flow that another schedule of the auto attendant uses too is left as
+    /// it is. The state must hold every auto attendant.
+    /// </summary>
+    public static RenameAssessment AssessRename(HolidayCallHandlingState state, RenameRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(request);
+        var blockers = new List<HolidayBlocker>();
+        var schedule = state.FindSchedule(request.ScheduleId);
+        if (schedule is null)
+        {
+            blockers.Add(new("scheduleNotFound", $"No schedule has the ID {request.ScheduleId}."));
+            return new RenameAssessment { Blockers = blockers };
+        }
+
+        if (!schedule.IsFixed)
+        {
+            blockers.Add(new("notAHolidaySchedule", $"Schedule '{schedule.Name}' has no fixed dates, so it is not a holiday schedule. It is not renamed here."));
+        }
+
+        var newName = string.IsNullOrWhiteSpace(request.NewName) ? schedule.Name.Trim() : request.NewName.Trim();
+        var explicitName = string.IsNullOrWhiteSpace(request.CallFlowName) ? null : request.CallFlowName.Trim();
+        foreach (var (label, value) in new[] { ("schedule", newName), ("call flow", explicitName) })
+        {
+            if (value is not null && value.Any(char.IsControl))
+            {
+                blockers.Add(new("invalidName", $"The {label} name holds a line break or another control character."));
+            }
+        }
+
+        var renamesSchedule = !string.Equals(schedule.Name.Trim(), newName, StringComparison.Ordinal);
+        if (renamesSchedule)
+        {
+            // Tools that take a schedule by name refuse a name that two schedules have.
+            var sameName = state.Schedules
+                .Where(other => !HolidayCallHandling.SameId(other.Id, schedule.Id) &&
+                                string.Equals(other.Name.Trim(), newName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (sameName.Count > 0)
+            {
+                blockers.Add(new("nameInUse",
+                    $"The schedule {string.Join(", ", sameName.Select(other => other.Id))} is named '{newName}' already. Two schedules with one name cannot be told apart by name."));
+            }
+        }
+
+        if (explicitName is not null && !request.RenameCallFlows)
+        {
+            blockers.Add(new("callFlowNameWithoutRename", "A call flow name was given, but the call flows are not part of the change."));
+        }
+
+        var flows = new List<CallFlowRename>();
+        if (request.RenameCallFlows)
+        {
+            foreach (var attendant in state.AutoAttendants.OrderBy(attendant => attendant.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                if (attendant.HolidayLinkFor(schedule.Id) is not { } link)
+                {
+                    continue;
+                }
+
+                var flow = attendant.FindCallFlow(link.CallFlowId);
+                if (flow is null)
+                {
+                    flows.Add(new CallFlowRename(attendant.Id, attendant.Name, link.CallFlowId, string.Empty, string.Empty, null, null,
+                        $"The call flow {link.CallFlowId} was not found on the auto attendant."));
+                    continue;
+                }
+
+                var isShared = attendant.Associations.Count(other => HolidayCallHandling.SameId(other.CallFlowId, link.CallFlowId)) > 1;
+                var hasMenu = !string.IsNullOrWhiteSpace(flow.MenuName);
+                flows.Add(new CallFlowRename(
+                    attendant.Id,
+                    attendant.Name,
+                    flow.Id,
+                    flow.Name,
+                    explicitName ?? HolidayNames.Follow(flow.Name, schedule.Name, newName),
+                    flow.MenuName,
+                    hasMenu ? explicitName ?? HolidayNames.Follow(flow.MenuName, schedule.Name, newName) : null,
+                    isShared ? "Another schedule of the auto attendant uses the same call flow, so its names stay." : null));
+            }
+        }
+
+        return new RenameAssessment
+        {
+            Schedule = schedule,
+            NewScheduleName = newName,
+            RenamesSchedule = renamesSchedule,
+            CallFlows = flows,
+            Blockers = blockers
+        };
+    }
+
+    /// <summary>
+    /// Renames the call flows and menus first, one save per auto attendant, and the schedule last.
+    /// When one auto attendant cannot be saved the schedule keeps its name, so the same change can
+    /// run again and finds the names it expects. The script refuses to run when the schedule or a
+    /// call flow is not what the check saw. All names travel as Base64 data, not as script text.
+    /// </summary>
+    public static string GetRenameCommand(RenameAssessment assessment)
+    {
+        ArgumentNullException.ThrowIfNull(assessment);
+        if (!assessment.CanSave)
+        {
+            throw new ArgumentException("There is nothing to rename.");
+        }
+
+        var schedule = assessment.Schedule!;
+        var data = JsonSerializer.Serialize(new
+        {
+            scheduleId = HolidayCallHandling.RequireId(schedule.Id, "a schedule"),
+            expectedName = schedule.Name,
+            newName = assessment.RenamesSchedule ? assessment.NewScheduleName : null,
+            attendants = assessment.ToSave.Select(flow => new
+            {
+                id = HolidayCallHandling.RequireId(flow.AutoAttendantId, "an auto attendant"),
+                callFlowId = HolidayCallHandling.RequireId(flow.CallFlowId, "a call flow"),
+                callFlowName = flow.RenamesCallFlow ? flow.NewCallFlowName : null,
+                menuName = flow.RenamesMenu ? flow.NewMenuName : null
+            }).ToList()
+        });
+        return RenameTemplate.Replace("__DATA__", Convert.ToBase64String(Encoding.UTF8.GetBytes(data)), StringComparison.Ordinal);
+    }
+
+    /// <summary>What the tenant does not show of a rename, as text. Empty when every name is as planned.</summary>
+    public static IReadOnlyList<string> RenameLeftovers(HolidayCallHandlingState after, RenameAssessment assessment)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        ArgumentNullException.ThrowIfNull(assessment);
+        var problems = new List<string>();
+        if (assessment.Schedule is null)
+        {
+            return problems;
+        }
+
+        var saved = after.FindSchedule(assessment.Schedule.Id);
+        if (saved is null)
+        {
+            problems.Add($"schedule {assessment.Schedule.Id} was not found");
+        }
+        else if (!string.Equals(saved.Name, assessment.NewScheduleName, StringComparison.Ordinal))
+        {
+            problems.Add($"the schedule is named '{saved.Name}'");
+        }
+
+        foreach (var planned in assessment.ToSave)
+        {
+            var flow = after.FindAutoAttendant(planned.AutoAttendantId)?.FindCallFlow(planned.CallFlowId);
+            if (flow is null)
+            {
+                problems.Add($"{planned.AutoAttendantName}: the call flow was not found");
+                continue;
+            }
+
+            if (planned.RenamesCallFlow && !string.Equals(flow.Name, planned.NewCallFlowName, StringComparison.Ordinal))
+            {
+                problems.Add($"{planned.AutoAttendantName}: the call flow is named '{flow.Name}'");
+            }
+
+            if (planned.RenamesMenu && !string.Equals(flow.MenuName, planned.NewMenuName, StringComparison.Ordinal))
+            {
+                problems.Add($"{planned.AutoAttendantName}: the menu is named '{flow.MenuName}'");
+            }
+        }
+
+        return problems;
+    }
+
     // ---- retire ------------------------------------------------------------------------------
 
     /// <summary>
@@ -539,7 +762,7 @@ public static class HolidayScheduleOperations
         {
             var request = new CopyRequest(
                 result.Item.AutoAttendantId, result.Item.SourceScheduleId, targetScheduleId, result.Item.ReplaceScheduleId, acceptOverlaps, false);
-            script.AppendLine(HolidayCallHandling.GetCopyCommand(request, result.Assessment.AuthorizedUsersToRemove));
+            script.AppendLine(HolidayCallHandling.GetCopyCommand(request, result.Assessment.AuthorizedUsersToRemove, result.Assessment.NewMenuName));
             script.AppendLine();
         }
 
@@ -618,6 +841,14 @@ public static class HolidayScheduleOperations
             others = assessment.OtherSchedulesOnTheCallFlow.Select(schedule => schedule.Id)
         });
 
+    public static string ApprovedState(RenameAssessment assessment)
+        => JsonSerializer.Serialize(new
+        {
+            schedule = assessment.Schedule is null ? null : new { assessment.Schedule.Id, assessment.Schedule.Name },
+            assessment.NewScheduleName,
+            flows = assessment.CallFlows
+        });
+
     public static string ApprovedState(RetireAssessment assessment)
         => JsonSerializer.Serialize(assessment.Remaining.Select(item => new
         {
@@ -638,6 +869,7 @@ public static class HolidayScheduleOperations
                 source = result.Assessment.SourceCallFlow,
                 targetSchedule = result.Assessment.TargetSchedule is null ? null : new { result.Assessment.TargetSchedule.Name, result.Assessment.TargetSchedule.Windows },
                 replaced = result.Assessment.ReplacedSchedule?.Id,
+                menuName = result.Assessment.NewMenuName,
                 users = result.Assessment.AuthorizedUsersToRemove
             })
         });
@@ -767,6 +999,82 @@ public static class HolidayScheduleOperations
         }
         catch {
             Write-Host "ERROR: Failed to replace the holiday greeting: $_"
+        }
+        """;
+
+    private const string RenameTemplate = """
+        try {
+            $pdRename = ConvertFrom-Json ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('__DATA__')))
+            $pdScheduleId = [string]$pdRename.scheduleId
+            $pdSchedule = Get-CsOnlineSchedule -Id $pdScheduleId -ErrorAction Stop
+            if (-not $pdSchedule) {
+                throw "Schedule $pdScheduleId was not found."
+            }
+            if ("$($pdSchedule.Name)" -cne [string]$pdRename.expectedName) {
+                throw "The schedule is named '$($pdSchedule.Name)', not '$($pdRename.expectedName)' as the preview showed. Nothing was changed."
+            }
+
+            # The call flows first: when one auto attendant cannot be saved, the schedule keeps its name.
+            $pdItems = @($pdRename.attendants | Where-Object { $_ })
+            $pdFailed = 0
+            foreach ($pdItem in $pdItems) {
+                $pdAaId = [string]$pdItem.id
+                $pdFlowId = [string]$pdItem.callFlowId
+                try {
+                    $pdAa = Get-CsAutoAttendant -Identity $pdAaId -ErrorAction Stop
+                    if (-not $pdAa) {
+                        throw "the auto attendant was not found"
+                    }
+                    $pdLink = @($pdAa.CallHandlingAssociations | Where-Object { "$($_.Type)" -eq 'Holiday' -and "$($_.ScheduleId)" -eq $pdScheduleId }) | Select-Object -First 1
+                    if (-not $pdLink) {
+                        throw "the schedule is not attached as a holiday"
+                    }
+                    if ("$($pdLink.CallFlowId)" -ne $pdFlowId) {
+                        throw "the holiday uses another call flow than the preview showed"
+                    }
+                    # A call flow that another schedule uses too keeps its names.
+                    if (@($pdAa.CallHandlingAssociations | Where-Object { "$($_.CallFlowId)" -eq $pdFlowId }).Count -ne 1) {
+                        throw "another schedule uses the same call flow"
+                    }
+                    $pdFlow = @($pdAa.CallFlows | Where-Object { "$($_.Id)" -eq $pdFlowId }) | Select-Object -First 1
+                    if (-not $pdFlow) {
+                        throw "the call flow $pdFlowId was not found"
+                    }
+                    if ($null -ne $pdItem.callFlowName) {
+                        $pdFlow.Name = [string]$pdItem.callFlowName
+                    }
+                    if ($null -ne $pdItem.menuName) {
+                        if (-not $pdFlow.Menu) {
+                            throw "the call flow has no menu"
+                        }
+                        $pdFlow.Menu.Name = [string]$pdItem.menuName
+                    }
+                    Set-CsAutoAttendant -Instance $pdAa -ErrorAction Stop | Out-Null
+                    Write-Host "RENAMED: $pdAaId"
+                }
+                catch {
+                    $pdFailed++
+                    Write-Host "NOTRENAMED: $pdAaId $_"
+                }
+            }
+            if ($pdFailed -gt 0) {
+                throw "$pdFailed of $($pdItems.Count) auto attendant(s) were not saved. The schedule keeps its name. Run the same change again after the cause is removed; names that are set already are skipped."
+            }
+
+            if ($null -ne $pdRename.newName) {
+                # Read again: the saves above are not part of this object.
+                $pdSchedule = Get-CsOnlineSchedule -Id $pdScheduleId -ErrorAction Stop
+                $pdSchedule.Name = [string]$pdRename.newName
+                Set-CsOnlineSchedule -Instance $pdSchedule -ErrorAction Stop | Out-Null
+                $pdSaved = Get-CsOnlineSchedule -Id $pdScheduleId -ErrorAction Stop
+                if ("$($pdSaved.Name)" -cne [string]$pdRename.newName) {
+                    throw "Teams holds the schedule name '$($pdSaved.Name)', not the one that was sent."
+                }
+            }
+            Write-Host "SUCCESS: The names of schedule $pdScheduleId were changed ($($pdItems.Count) auto attendant(s))"
+        }
+        catch {
+            Write-Host "ERROR: Failed to rename the holiday schedule: $_"
         }
         """;
 

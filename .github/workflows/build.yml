@@ -185,12 +185,16 @@ jobs:
         include:
           - os: windows-latest
             runtime: win-x64
+            runtimes: win-x64
+          # One Mac job builds both Mac runtimes: macos-latest is Apple silicon and publishes
+          # x64 as well. GitHub's hosted Mac runners are scarce, and two Mac jobs started together
+          # left one waiting until GitHub cancelled it.
           - os: macos-latest
-            runtime: osx-x64
-          - os: macos-latest
-            runtime: osx-arm64
+            runtime: osx
+            runtimes: osx-x64 osx-arm64
           - os: ubuntu-latest
             runtime: linux-x64
+            runtimes: linux-x64
     
     steps:
     - name: Checkout code
@@ -235,26 +239,25 @@ jobs:
       run: ./scripts/test-powershell.ps1
 
 
-    - name: Publish
+    - name: Publish the app and the MCP server
       # Self-contained so users need no .NET runtime install.
       # OutputType is set in the project (WinExe). It must NOT be passed as a global -p:OutputType,
       # because that propagates to the referenced class libraries and makes them fail with CS5001
       # (no Main).
-      env:
-        RUNTIME: ${{ matrix.runtime }}
-      shell: bash
-      run: dotnet publish phonedesk.csproj --configuration Release --runtime "$RUNTIME" --self-contained true --output "./publish/$RUNTIME"
-
-    - name: Add MCP server to the publish output
-      # The server shares the app folder (runtime, PowerShell SDK, bundled modules). The script
+      # The MCP server shares the app folder (runtime, PowerShell SDK, bundled modules). Its script
       # fails when a file both publishes contain differs.
       env:
-        RUNTIME: ${{ matrix.runtime }}
+        RUNTIMES: ${{ matrix.runtimes }}
       shell: bash
-      run: bash scripts/publish-mcp-server.sh "$RUNTIME" "./publish/$RUNTIME"
+      run: |
+        set -euo pipefail
+        for RUNTIME in $RUNTIMES; do
+          dotnet publish phonedesk.csproj --configuration Release --runtime "$RUNTIME" --self-contained true --output "./publish/$RUNTIME"
+          bash scripts/publish-mcp-server.sh "$RUNTIME" "./publish/$RUNTIME"
+        done
 
     - name: Import signing certificate (macOS)
-      if: startsWith(matrix.runtime, 'osx-')
+      if: startsWith(matrix.runtime, 'osx')
       env:
         P12_BASE64: ${{ secrets.SIGNING_CERT_P12_BASE64 }}
         P12_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
@@ -268,17 +271,20 @@ jobs:
         echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
 
     - name: Package (macOS .app bundle, stable self-signed identity)
-      if: startsWith(matrix.runtime, 'osx-')
+      if: startsWith(matrix.runtime, 'osx')
       env:
         VERSION: ${{ needs.validate-release.outputs.version }}
         KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-        RUNTIME: ${{ matrix.runtime }}
+        RUNTIMES: ${{ matrix.runtimes }}
       run: |
+        set -euo pipefail
         security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
         chmod +x scripts/package-macos.sh
-        SIGN_IDENTITY="Teams Phone Manager Self-Signed" \
-          ./scripts/package-macos.sh "./publish/$RUNTIME" "$VERSION" ./dist
-        ditto -c -k --keepParent "./dist/PhoneDesk.app" "./dist/phonedesk-$RUNTIME.zip"
+        for RUNTIME in $RUNTIMES; do
+          SIGN_IDENTITY="Teams Phone Manager Self-Signed" \
+            ./scripts/package-macos.sh "./publish/$RUNTIME" "$VERSION" ./dist
+          ditto -c -k --keepParent "./dist/PhoneDesk.app" "./dist/phonedesk-$RUNTIME.zip"
+        done
 
     - name: Package (Windows zip + Inno Setup installer)
       if: matrix.runtime == 'win-x64'
@@ -463,12 +469,16 @@ jobs:
         include:
           - os: windows-latest
             runtime: win-x64
+            runtimes: win-x64
+          # One Mac job builds both Mac runtimes: macos-latest is Apple silicon and publishes
+          # x64 as well. GitHub's hosted Mac runners are scarce, and two Mac jobs started together
+          # left one waiting until GitHub cancelled it.
           - os: macos-latest
-            runtime: osx-x64
-          - os: macos-latest
-            runtime: osx-arm64
+            runtime: osx
+            runtimes: osx-x64 osx-arm64
           - os: ubuntu-latest
             runtime: linux-x64
+            runtimes: linux-x64
 
     steps:
     - name: Checkout code
@@ -507,32 +517,39 @@ jobs:
       run: ./scripts/test-powershell.ps1
 
 
-    - name: Publish (packaging smoke, not released)
+    - name: Publish the app and the MCP server (packaging smoke, not released)
       env:
-        RUNTIME: ${{ matrix.runtime }}
+        RUNTIMES: ${{ matrix.runtimes }}
       shell: bash
-      run: dotnet publish phonedesk.csproj --configuration Release --runtime "$RUNTIME" --self-contained true --output "./publish/$RUNTIME"
-
-    - name: Add MCP server to the publish output (packaging smoke)
-      env:
-        RUNTIME: ${{ matrix.runtime }}
-      shell: bash
-      run: bash scripts/publish-mcp-server.sh "$RUNTIME" "./publish/$RUNTIME"
+      run: |
+        set -euo pipefail
+        for RUNTIME in $RUNTIMES; do
+          dotnet publish phonedesk.csproj --configuration Release --runtime "$RUNTIME" --self-contained true --output "./publish/$RUNTIME"
+          bash scripts/publish-mcp-server.sh "$RUNTIME" "./publish/$RUNTIME"
+        done
 
     - name: MCP server smoke (starts and lists its tools)
       env:
-        RUNTIME: ${{ matrix.runtime }}
+        RUNTIMES: ${{ matrix.runtimes }}
       shell: bash
-      run: python3 scripts/smoke-test-mcp-server.py "./publish/$RUNTIME" || python scripts/smoke-test-mcp-server.py "./publish/$RUNTIME"
+      run: |
+        set -euo pipefail
+        PYTHON="$(command -v python3 || command -v python)"
+        for RUNTIME in $RUNTIMES; do
+          "$PYTHON" scripts/smoke-test-mcp-server.py "./publish/$RUNTIME"
+        done
 
     - name: Package smoke (macOS .app bundle)
-      if: startsWith(matrix.runtime, 'osx-')
+      if: startsWith(matrix.runtime, 'osx')
       env:
-        RUNTIME: ${{ matrix.runtime }}
+        RUNTIMES: ${{ matrix.runtimes }}
       run: |
+        set -euo pipefail
         chmod +x scripts/package-macos.sh
-        ./scripts/package-macos.sh "./publish/$RUNTIME" 0.0.0 ./dist
-        ditto -c -k --keepParent "./dist/PhoneDesk.app" "./dist/phonedesk-$RUNTIME.zip"
+        for RUNTIME in $RUNTIMES; do
+          ./scripts/package-macos.sh "./publish/$RUNTIME" 0.0.0 ./dist
+          ditto -c -k --keepParent "./dist/PhoneDesk.app" "./dist/phonedesk-$RUNTIME.zip"
+        done
 
     - name: Package smoke (Windows installer)
       if: matrix.runtime == 'win-x64'

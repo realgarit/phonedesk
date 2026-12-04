@@ -55,7 +55,9 @@ def main() -> int:
         print(f"No MCP server executable in {publish_dir}", file=sys.stderr)
         return 1
 
-    return run(executable, read_only=False) or run(executable, read_only=True)
+    # Both modes run, so a failure of the first does not hide the second.
+    results = [run(executable, read_only=False), run(executable, read_only=True)]
+    return max(results)
 
 
 def run(executable: str, read_only: bool) -> int:
@@ -85,7 +87,10 @@ def run(executable: str, read_only: bool) -> int:
 
     def call(request_id, tool):
         send({"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {"name": tool, "arguments": {}}})
-        result = read(request_id)["result"]
+        response = read(request_id)
+        if "result" not in response:
+            raise RuntimeError(f"{tool} returned an error: {response.get('error')}")
+        result = response["result"]
         return json.loads("".join(item.get("text", "") for item in result["content"]))
 
     try:
@@ -108,9 +113,11 @@ def run(executable: str, read_only: bool) -> int:
             raise RuntimeError(f"Unexpected session status: {status}")
         if status.get("mode") != ("readOnly" if read_only else "readWrite"):
             raise RuntimeError(f"Unexpected mode in the session status: {status.get('mode')}")
-        configuration = call(4, "configuration_get")
-        if configuration["document"]["kind"] != "phonedesk.configuration":
-            raise RuntimeError("configuration_get did not return a configuration document.")
+        # A read-only server does not offer the configuration tools.
+        if not read_only:
+            configuration = call(4, "configuration_get")
+            if configuration["document"]["kind"] != "phonedesk.configuration":
+                raise RuntimeError("configuration_get did not return a configuration document.")
 
         print(f"MCP server {initialize['serverInfo']['name']} {initialize['serverInfo']['version']}"
               f"{' (read-only)' if read_only else ''}: {len(tools)} tools, handshake and offline calls OK.")

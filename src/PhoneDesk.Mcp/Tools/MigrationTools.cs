@@ -106,6 +106,7 @@ internal sealed class MigrationTools
             var document = MigrationPackage.ReadFolder(plan.PackageFolder);
             MigrationImportOutcome? outcome = null;
             string? journalError = null;
+            var started = false;
             async Task RecordAsync(Services.OperationResult<string> result, CancellationToken token)
             {
                 var output = OutputOf(result);
@@ -137,6 +138,12 @@ internal sealed class MigrationTools
                 $"({plan.Count(MigrationImportAction.Reuse)} are used).")
             {
                 ApprovedState = plan.TargetState,
+                // Only a plan the gate accepted starts a run: a refused plan leaves the last run in session_status.
+                BeforeRun = () =>
+                {
+                    _import.Start(plan);
+                    started = true;
+                },
                 IsSuccess = result => MigrationImport.ParseOutcome(OutputOf(result)).Succeeded,
                 OnSuccessAsync = RecordAsync,
                 OnFailureAsync = RecordAsync
@@ -147,19 +154,21 @@ internal sealed class MigrationTools
             }
 
             // A client that gives up waiting does not stop the run: what it created would be in no journal.
-            _import.Start(plan);
             object response;
             try
             {
                 response = await _changes.PlanOrApplyAsync(request, planId, CancellationToken.None);
             }
-            catch (Exception error)
+            catch (Exception error) when (started)
             {
                 _import.End(outcome, error.Message);
                 throw;
             }
 
-            _import.End(outcome, journalError);
+            if (started)
+            {
+                _import.End(outcome, journalError);
+            }
             if (outcome is null)
             {
                 return new { change = response };

@@ -1609,6 +1609,8 @@
   "MigrationPointGroupNotCreatable": "Microsoft Graph cannot create a distribution list, a mail-enabled security group or a dynamic group. Create the group by hand, then check again: the import uses it by name.",
   "MigrationImportConfirm": "{steps} steps run. They create {create} objects and add members, licenses, settings and associations, also to the {reuse} objects that exist. Users are not created and phone numbers are not copied. Continue?",
   "MigrationImportStoppedStatus": "The run stopped before its end: {error} What it created is recorded. Create again to finish.",
+  "MigrationImportStoppedEarlyStatus": "The run stopped before its first step ended: {error} The check below shows the target as it is now.",
+  "MigrationImportNoOutput": "The script returned no output.",
   "MigrationJournalFailedStatus": "The objects were created, but the import journal could not be written: {error} The next check shows them as taken.",
   "MigrationPointNameTaken": "The name is taken in the target tenant. Use a name prefix.",
   "MigrationPointAccountTaken": "The sign-in name {detail} is taken in the target tenant.",

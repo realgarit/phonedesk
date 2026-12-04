@@ -388,13 +388,18 @@ public sealed class MigrationImportTests : IDisposable
         var plan = await CompareAsync(target, package);
         await target.ExecuteCommandAsync("$global:simSwitchTenantAfterAttendant = $true", Cancellation);
 
-        var error = await Assert.ThrowsAsync<System.Management.Automation.RuntimeException>(
-            () => target.ExecuteCommandAsync(MigrationImport.GetApplyCommand(plan), Cancellation));
+        var result = await target.ExecuteCommandWithDetailsAsync(MigrationImport.GetApplyCommand(plan), null, null, Cancellation);
 
-        Assert.Contains("no longer to the tenant it was planned for", error.Message);
+        Assert.True(result.HadErrors);
+        Assert.Contains("no longer to the tenant it was planned for", result.Output);
         var state = await SimulatedMigrationTarget.SummaryAsync(target);
         Assert.Single(state.Split('\n'), line => line.StartsWith("SIM attendant ", StringComparison.Ordinal));
         Assert.DoesNotContain("SIM link ", state);
+        // The stop is no terminating error: the host keeps the lines of the steps that ran, so the
+        // journal records the auto attendant and the next run does not find its name taken.
+        var outcome = MigrationImport.ParseOutcome(result.Output);
+        Assert.False(outcome.Completed);
+        Assert.Contains(outcome.Created, item => item.Kind == MigrationImport.AttendantKind);
     }
 
     [Theory]
@@ -530,6 +535,25 @@ public sealed class MigrationImportTests : IDisposable
         Assert.Contains("group:" + SimulatedMigrationSource.SupportGroup, MigrationImportJournal.Read(package, SimulatedMigrationTarget.TenantId).Entries.Keys);
         var status = McpTestHost.Parse(host.Tool<SessionTools>().SessionStatus()).GetProperty("migrationImport");
         Assert.Equal(("incomplete", false), (status.GetProperty("state").GetString(), status.GetProperty("reachedEnd").GetBoolean()));
+
+        // A plan the gate refuses runs nothing, so the last run stays in session_status.
+        var refused = McpTestHost.Parse(await tools.ImportMigrationPackage(
+            package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+        Assert.Contains("already used", refused.GetProperty("error").GetString());
+        var after = McpTestHost.Parse(host.Tool<SessionTools>().SessionStatus()).GetProperty("migrationImport");
+        Assert.Equal(status.ToString(), after.ToString());
+    }
+
+    [Fact]
+    public void ImportState_RefusesASecondRun_WhileOneRuns()
+    {
+        var state = new MigrationImportState(TimeProvider.System);
+        var plan = new MigrationImportPlan { TargetTenantId = SimulatedMigrationTarget.TenantId, PackageFolder = _folder };
+        state.Start(plan);
+
+        Assert.Throws<InvalidOperationException>(() => state.Start(plan));
+        state.End(null, "stopped");
+        state.Start(plan);
     }
 
     [Fact]

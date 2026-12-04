@@ -1613,6 +1613,8 @@ public enum UiTextKey
     MigrationPointGroupNotCreatable,
     MigrationImportConfirm,
     MigrationImportStoppedStatus,
+    MigrationImportStoppedEarlyStatus,
+    MigrationImportNoOutput,
     MigrationJournalFailedStatus,
     MigrationPointNameTaken,
     MigrationPointAccountTaken,

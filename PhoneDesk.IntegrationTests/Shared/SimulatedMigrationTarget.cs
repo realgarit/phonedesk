@@ -126,7 +126,8 @@ public static class SimulatedMigrationTarget
     /// (every license assignment fails with this text), <c>$global:simUsageLag</c> (the first license
     /// assignment of each account fails for its usage location), <c>$global:simMemberReadLag</c> (group
     /// members are not read back) and <c>$global:simSwitchTenantAfterAttendant</c> (both connections move
-    /// to another tenant after the first auto attendant). A <see cref="CancellationTokenSource"/> in
+    /// to another tenant after the first auto attendant), <c>$global:simGraphElsewhereOnce</c> (the next
+    /// Graph context is of another tenant). A <see cref="CancellationTokenSource"/> in
     /// <c>Process["Cancel"]</c> is cancelled when the first auto attendant is created.
     /// </summary>
     public static string Tenant { get; } = """
@@ -162,11 +163,15 @@ public static class SimulatedMigrationTarget
         $global:simUsageLag = $false
         $global:simUsageSeen = @{}
         $global:simSwitchTenantAfterAttendant = $false
+        $global:simGraphElsewhereOnce = $false
 
         function global:Get-CsTenant { [CmdletBinding()] param()
             [pscustomobject]@{ TenantId = $global:simTargetTenant; DisplayName = 'Fabrikam AG'; VerifiedDomains = @([pscustomobject]@{ Name = 'fabrikam.onmicrosoft.com' }, [pscustomobject]@{ Name = 'fabrikam.com' }) }
         }
-        function global:Get-MgContext { [CmdletBinding()] param() [pscustomobject]@{ TenantId = $global:simGraphTargetTenant; Account = 'admin@fabrikam.com' } }
+        function global:Get-MgContext { [CmdletBinding()] param()
+            if ($global:simGraphElsewhereOnce) { $global:simGraphElsewhereOnce = $false; return [pscustomobject]@{ TenantId = '0b000000-0000-4000-8000-000000000002'; Account = 'admin@other.com' } }
+            [pscustomobject]@{ TenantId = $global:simGraphTargetTenant; Account = 'admin@fabrikam.com' }
+        }
         function global:Get-MgSubscribedSku { [CmdletBinding()] param([switch]$All)
             [pscustomobject]@{ SkuId = '440eaaa8-b3e0-484b-a8be-62870b9ba70a'; SkuPartNumber = 'PHONESYSTEM_VIRTUALUSER'; PrepaidUnits = [pscustomobject]@{ Enabled = 3 }; ConsumedUnits = 2 + @($global:simAccountLicenses.Values | Where-Object { $_ }).Count }
         }

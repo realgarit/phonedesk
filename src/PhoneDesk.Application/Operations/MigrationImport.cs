@@ -1822,7 +1822,9 @@ public static class MigrationImport
         }
 
         # The run takes minutes, and the sign-in belongs to the process: another profile or a new sign-in
-        # can move it to another tenant meanwhile. Each step checks first; a change ends the run here.
+        # can move it to another tenant meanwhile. Each step checks first; a change ends the run here,
+        # without a terminating error: the host drops the output of a script that throws, and the
+        # lines of the steps that ran are the only record of what they created.
         $pdStillTarget = {
             $pdGraphNow = ''
             try { $pdGraphNow = [string](Get-MgContext -ErrorAction Stop).TenantId } catch { $pdGraphNow = '' }
@@ -1832,12 +1834,14 @@ public static class MigrationImport
             }
             if ($pdGraphNow -ne $pdFenceExpected -or $pdTeamsNow -ne $pdFenceExpected) {
                 Write-Host "PDFENCE: The connection changed during the import (Teams '$pdTeamsNow', Graph '$pdGraphNow', planned $pdFenceExpected). The import stopped before the next step."
-                throw 'ERROR: The import stopped: the connection is no longer to the tenant it was planned for.'
+                return $false
             }
+            return $true
         }
 
+        $pdStopped = $false
         foreach ($pdStep in @($pdPlan.steps)) {
-            & $pdStillTarget
+            if (-not (& $pdStillTarget)) { $pdStopped = $true; break }
             $pdKey = [string]$pdStep.key
             $pdLocal = @{}
             $pdMissing = @(& $pdNeeds $pdStep | Where-Object { $_ -ne $pdKey -and -not $pdMap.ContainsKey($_) } | Select-Object -Unique)
@@ -1921,6 +1925,10 @@ public static class MigrationImport
                 Write-Host "PDIMPORT_FAILED: $pdKey|$(("$_" -replace '[\r\n]+', ' '))"
                 $pdProblems++
             }
+        }
+        if ($pdStopped) {
+            Write-Error 'The import stopped: the connection is no longer to the tenant it was planned for.'
+            return
         }
         Write-Host 'PDIMPORT_COMPLETE'
         if ($pdProblems -eq 0) { Write-Host 'SUCCESS: The migration package was created in the target tenant.' }

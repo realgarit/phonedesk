@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.42.0](https://github.com/realgarit/phonedesk/compare/v3.41.3...v3.42.0) (2026-12-04)
+
+
+### Features
+
+* rename holiday schedules, name the menu of a copied holiday, and create schedules without the full backup ([a9ea0f5](https://github.com/realgarit/phonedesk/commit/a9ea0f5fdd4361d91541d4f9ae44411bcb6e7a86))
+* rename holiday schedules, name the menu of a copied holiday, create schedules without the full backup ([c0de0df](https://github.com/realgarit/phonedesk/commit/c0de0df257a4d4716485a2a16cac348e0a46508d))
+
+
+### Bug Fixes
+
+* holiday rename gives the same names on a retry, and schedule creation finds the name the script wrote ([0cc5402](https://github.com/realgarit/phonedesk/commit/0cc5402967856e8c41980defbbd70ae38977f898))
+
 ## [3.41.3](https://github.com/realgarit/phonedesk/compare/v3.41.2...v3.41.3) (2026-11-27)
 
 

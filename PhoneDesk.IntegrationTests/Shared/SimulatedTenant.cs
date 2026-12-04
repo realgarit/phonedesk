@@ -566,7 +566,9 @@ public sealed class SimulatedTenantPowerShell : IPowerShellContextService
                 }
             }
 
-            var written = _shell.Streams.Information.Select(record => record.MessageData?.ToString() ?? string.Empty).Concat(output);
+            // Like the app's host, a warning is part of the output.
+            var written = _shell.Streams.Information.Select(record => record.MessageData?.ToString() ?? string.Empty).Concat(output)
+                .Concat(_shell.Streams.Warning.Select(warning => "WARNING: " + warning));
             var errors = _shell.Streams.Error
                 .Select(error => new PowerShellErrorInfo { Message = error.ToString() })
                 .ToList();

@@ -107,6 +107,7 @@ namespace PhoneDesk.Services
             public const string AutoAttendants = "Auto Attendants";
             public const string Holidays = "Holidays";
             public const string Documentation = "Documentation";
+            public const string Migration = "Migration";
             public const string Wizard = "Wizard";
             public const string BulkOperations = "BulkOperations";
             public const string History = "History";

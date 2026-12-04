@@ -70,6 +70,44 @@ namespace PhoneDesk.Tests
 
         private sealed record Shot(string Page, bool Dark, string FileName, string Scenario = "empty");
 
+        /// <summary>A migration package of an invented tenant, with one open point of each kind.</summary>
+        private static MigrationExportResult SampleMigrationPackage()
+        {
+            static T[] Many<T>(int count) where T : new() => Enumerable.Range(0, count).Select(_ => new T()).ToArray();
+            static MigrationOpenPoint Point(string code, string type, string name, string detail)
+                => new(code, type, "00000000-0000-4000-8000-000000000001", name, detail);
+
+            const string folder = @"C:\Users\admin\Documents\Migration\phonedesk-migration-11111111-20261204T101500Z";
+            var document = new MigrationPackageDocument
+            {
+                ExportedAtUtc = new DateTimeOffset(2026, 12, 4, 10, 15, 0, TimeSpan.Zero),
+                TeamsModuleVersion = "8.1.0",
+                Source = new MigrationSourceTenant { TenantId = "11111111-2222-3333-4444-555555555555", Name = "Contoso AG", Domains = new[] { "contoso.com" } },
+                AutoAttendants = Many<MigrationAutoAttendant>(4),
+                CallQueues = Many<MigrationCallQueue>(6),
+                ResourceAccounts = Many<MigrationResourceAccount>(11),
+                Schedules = Many<MigrationSchedule>(9),
+                Groups = Many<MigrationGroup>(7),
+                Users = Many<MigrationUser>(23),
+                AudioFiles = Enumerable.Range(0, 5).Select(index => new MigrationAudioFile { Id = "audio-" + index, Downloaded = index != 4 }).ToArray(),
+                OpenPoints = new[]
+                {
+                    Point(MigrationPackage.PhoneNumberNotCopied, MigrationPackage.ResourceAccountType, "raaa-contoso-main-reception@contoso.onmicrosoft.com", "+41441110000"),
+                    Point(MigrationPackage.ExternalNumber, MigrationPackage.AutoAttendantType, "Contoso Hauptnummer", "tel:+41791234567"),
+                    Point(MigrationPackage.UserNotFound, MigrationPackage.CallQueueType, "Contoso Support", "b9000000-0000-4000-8000-000000000009"),
+                    Point(MigrationPackage.GroupNotFound, MigrationPackage.AutoAttendantType, "Contoso Hauptnummer", "d9000000-0000-4000-8000-000000000009"),
+                    Point(MigrationPackage.AudioNotDownloaded, MigrationPackage.AudioFileType, "ansage-feiertage-2026.wav", "The audio file was not found"),
+                    Point(MigrationPackage.ChannelAgents, MigrationPackage.CallQueueType, "Contoso Verkauf Innendienst Zürich und Ostschweiz", "19:1a2b3c4d5e6f@thread.tacv2"),
+                    Point(MigrationPackage.SettingsNotMigrated, MigrationPackage.CallQueueType, "Contoso Support", "ComplianceRecordingForCallQueueTemplateId, SharedCallQueueHistoryTemplateId"),
+                    Point(MigrationPackage.TargetNotInPackage, MigrationPackage.AutoAttendantType, "Contoso Nachtschaltung", "c7000000-0000-4000-8000-000000000007"),
+                    Point(MigrationPackage.ResourceAccountDetailsNotRead, MigrationPackage.ResourceAccountType, "racq-contoso-support@contoso.onmicrosoft.com", "Insufficient privileges to complete the operation"),
+                    Point(MigrationPackage.GroupMembersNotRead, MigrationPackage.GroupType, "Contoso Support Team", "Request timed out"),
+                    Point(MigrationPackage.ResourceAccountUnused, MigrationPackage.ResourceAccountType, "racq-contoso-alt@contoso.onmicrosoft.com", string.Empty)
+                }
+            };
+            return new MigrationExportResult(folder, Path.Combine(folder, MigrationPackage.FileName), document);
+        }
+
         private static readonly Shot[] Shots =
         {
             new("Welcome", true, "navigation-closed-Welcome-en.png", "navigation-closed-Welcome-en"),
@@ -222,6 +260,15 @@ namespace PhoneDesk.Tests
             new("SetupRuns", true, "setup-runs-empty-de.png", "setupruns-empty-de"),
             new("SetupRuns", true, "setup-runs-check-en.png", "ready-setupruns-check"),
             new("SetupRuns", true, "setup-runs-check-de.png", "ready-setupruns-check-de"),
+            new("Migration", true, "migration-empty-en.png", "migration-empty-en"),
+            new("Migration", true, "migration-empty-de.png", "migration-empty-de"),
+            new("Migration", true, "migration-connected-en.png", "ready-migration-connected"),
+            new("Migration", true, "migration-connected-de.png", "ready-migration-connected-de"),
+            new("Migration", true, "migration-package-en.png", "ready-migration-package"),
+            new("Migration", true, "migration-package-de.png", "ready-migration-package-de"),
+            new("Migration", false, "migration-package-light-de.png", "ready-migration-package-de"),
+            new("Migration", true, "migration-readonly-package-en.png", "readonly-migration-package-en"),
+            new("Migration", true, "migration-readonly-package-de.png", "readonly-migration-package-de"),
             new("Wizard", true, "setup-wizard-pending-run.png", "ready-pending-run"),
             new("Wizard", true, "setup-wizard-pending-run-de.png", "ready-pending-run-de"),
             new("Wizard", true, "setup-wizard-rollback-offer.png", "failed-step-error-rollback"),
@@ -1383,6 +1430,10 @@ namespace PhoneDesk.Tests
                     });
                     break;
                     }
+
+                case MigrationViewModel migration when scenario.Contains("migration-package", StringComparison.Ordinal):
+                    migration.ShowPackageForDisplay(SampleMigrationPackage());
+                    break;
 
                 case PhoneNumbersViewModel phoneNumbers when scenario.StartsWith("phonenumbers-", StringComparison.Ordinal) && !scenario.Contains("-empty-", StringComparison.Ordinal):
                     {

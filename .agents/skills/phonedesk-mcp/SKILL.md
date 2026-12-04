@@ -36,6 +36,14 @@ clients. Read `docs/mcp-server.md` for what the server does and how users connec
    connection from an identity read alone: a profile is taken into use only through
    `ProfileSession.UseAsync`, in both heads.
 
+9. **A migration package is complete or it does not exist.** `MigrationExport` stops and removes
+   its folder when a read fails, warns, returns no data or comes from another tenant than the
+   others. A setting that Microsoft Teams returns is exported or named in
+   `MigrationExportCoverageTests.NotExported` with the reason; that test reads the property lists
+   from the bundled Teams module, so it also fails when a module update brings a new setting.
+   What a person must decide becomes an open point (`MigrationPackage.FindOpenPoints`), not a
+   silent default.
+
 ## Adding a tool
 
 1. Put the operation in `Application/Operations` if the desktop app has or will have it too.

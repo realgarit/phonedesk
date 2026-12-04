@@ -76,6 +76,18 @@ public sealed class ObjectEditTests
     }
 
     [Fact]
+    public void CallQueue_WithAnAudioGreeting_LocksTheGreetingText()
+    {
+        // Teams names the audio file of the greeting WelcomeMusicResourceId on the call queue object.
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(
+            "$global:pdFakeQueue.WelcomeMusicResourceId = 'e5c4b2a0-0000-4000-8000-000000000001'",
+            ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+
+        Assert.Contains("audio file", state.Locked["greetingText"]);
+        Assert.Equal("locked", Assert.Single(ObjectEdit.Assess(state, Wanted(("greetingText", "Hallo"))).Blockers).Code);
+    }
+
+    [Fact]
     public void Values_AreCheckedBeforeAnythingIsSent()
     {
         var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));

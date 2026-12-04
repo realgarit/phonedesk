@@ -1605,6 +1605,7 @@
   "MigrationPointMemberLeftOut": "Das Mitglied {detail} wird nicht hinzugefügt.",
   "MigrationPointLicenseMissing": "Keine freie Lizenz für Teams Phone Resource Account im Zielmandanten. Weisen Sie die Lizenz von Hand zu.",
   "MigrationPointCallbackOff": "Der Rückruf bleibt ausgeschaltet, weil die Gruppe für seine E-Mail nicht erstellt wird. Schalten Sie ihn von Hand ein.",
+  "MigrationPointCreatedEarlier": "Ein früherer Lauf dieses Imports hat dieses Objekt als {detail} erstellt. Es wird unter diesem Namen verwendet.",
   "MigrationPointAccountInUse": "Das Ressourcenkonto dient im Zielmandanten dem Objekt {detail}. Entfernen Sie diese Verknüpfung oder ordnen Sie den Anmeldenamen einer anderen Domäne zu.",
   "MigrationPointGroupNotCreatable": "Microsoft Graph kann keine Verteilerliste, keine E-Mail-aktivierte Sicherheitsgruppe und keine dynamische Gruppe erstellen. Erstellen Sie die Gruppe von Hand und prüfen Sie dann erneut: Der Import verwendet sie über ihren Namen.",
   "MigrationImportConfirm": "{steps} Schritte laufen. Sie erstellen {create} Objekte und ergänzen Mitglieder, Lizenzen, Einstellungen und Zuordnungen, auch bei den {reuse} vorhandenen Objekten. Benutzer werden nicht erstellt und Rufnummern nicht kopiert. Fortfahren?",

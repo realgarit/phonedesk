@@ -238,6 +238,64 @@ public sealed class MigrationImportTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_UsesWhatARunBeforeCreated_WhenTheNamePrefixChanged()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailAttendant = 'Main AA'", Cancellation);
+        await ApplyAsync(target, await CompareAsync(target, package));
+        await target.ExecuteCommandAsync("$global:simFailAttendant = ''", Cancellation);
+
+        // The objects of the first run are found by the IDs in the journal, not by their new names. The
+        // voicemail group existed before the import: under the new name it is created.
+        var second = await CompareAsync(target, package, prefix: "New ");
+
+        Assert.True(second.CanApply, string.Join(" ", second.Blockers.Select(point => point.Message)));
+        Assert.Equal(
+            new[] { "group:" + SimulatedMigrationSource.VoicemailGroup, "attendant:" + SimulatedMigrationSource.MainAttendant },
+            second.Items.Where(item => item.Action == MigrationImportAction.Create).Select(item => item.Key));
+        Assert.Contains(second.Points, point => point.Code == MigrationImport.CreatedEarlier && point.ObjectName == "New Support CQ" && point.Detail == "Support CQ");
+        var outcome = await ApplyAsync(target, second);
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        var state = (await SimulatedMigrationTarget.SummaryAsync(target)).Split('\n');
+        Assert.Equal(2, state.Count(line => line.StartsWith("SIM queue ", StringComparison.Ordinal)));
+        Assert.Single(state, line => line.StartsWith("SIM group Support Team ", StringComparison.Ordinal));
+        Assert.Single(state, line => line.StartsWith("SIM attendant New Main AA ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Compare_UsesTheResourceAccountsARunBeforeCreated_WhenTheDomainMapChanged()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await ApplyAsync(target, await CompareAsync(target, package));
+
+        var second = await CompareAsync(target, package, domainMap: "contoso.com=fabrikam.onmicrosoft.com");
+
+        var accounts = second.Items.Where(item => item.Kind == MigrationImport.AccountKind).ToList();
+        Assert.NotEmpty(accounts);
+        Assert.All(accounts, account => Assert.Equal(MigrationImportAction.Reuse, account.Action));
+        Assert.Contains(second.Points, point => point.Code == MigrationImport.CreatedEarlier && point.Detail == "raaa-main@fabrikam.com");
+    }
+
+    [Fact]
+    public async Task Import_UsesTheGroupARunBeforeCreated_WhenGraphDoesNotFindItByItsNameYet()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailAttendant = 'Main AA'", Cancellation);
+        await ApplyAsync(target, await CompareAsync(target, package));
+        await target.ExecuteCommandAsync("$global:simFailAttendant = ''; $global:simGraphLag = $true", Cancellation);
+
+        var second = await CompareAsync(target, package);
+
+        Assert.Equal(MigrationImportAction.Reuse, second.Items.Single(item => item.Key == "group:" + SimulatedMigrationSource.SupportGroup).Action);
+        var outcome = await ApplyAsync(target, second);
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
     public async Task Import_ChangesNothing_WhenTheConnectionMovedToAnotherTenantAfterThePlan()
     {
         var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);

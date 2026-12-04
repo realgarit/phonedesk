@@ -1609,6 +1609,7 @@ public enum UiTextKey
     MigrationPointMemberLeftOut,
     MigrationPointLicenseMissing,
     MigrationPointCallbackOff,
+    MigrationPointCreatedEarlier,
     MigrationPointAccountInUse,
     MigrationPointGroupNotCreatable,
     MigrationImportConfirm,

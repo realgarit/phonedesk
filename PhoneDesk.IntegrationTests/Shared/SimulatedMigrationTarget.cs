@@ -165,6 +165,7 @@ public static class SimulatedMigrationTarget
         $global:simSwitchTenantAfterAttendant = $false
         $global:simGraphElsewhereOnce = $false
         $global:simOtherSkuConsumed = 10
+        $global:simGraphLag = $false
 
         function global:Get-CsTenant { [CmdletBinding()] param()
             [pscustomobject]@{ TenantId = $global:simTargetTenant; DisplayName = 'Fabrikam AG'; VerifiedDomains = @([pscustomobject]@{ Name = 'fabrikam.onmicrosoft.com' }, [pscustomobject]@{ Name = 'fabrikam.com' }) }
@@ -183,9 +184,15 @@ public static class SimulatedMigrationTarget
             if ($pdAccount) { return [pscustomobject]@{ Id = $pdAccount.ObjectId; UserPrincipalName = $pdAccount.UserPrincipalName; UsageLocation = $global:simAccountUsage[$pdAccount.ObjectId]; AssignedLicenses = @($global:simAccountLicenses[$pdAccount.ObjectId] | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ SkuId = $_ } }) } }
             throw "Resource '$UserId' does not exist or one of its queried reference-property objects are not present."
         }
-        function global:Get-MgGroup { [CmdletBinding()] param([string]$Filter, [switch]$All, [string[]]$Property)
+        function global:Get-MgGroup { [CmdletBinding()] param([string]$GroupId, [string]$Filter, [switch]$All, [string[]]$Property)
+            if ($GroupId) {
+                $pdGroup = $global:simGroups | Where-Object { $_.Id -eq $GroupId } | Select-Object -First 1
+                if (-not $pdGroup) { throw "Resource '$GroupId' does not exist or one of its queried reference-property objects are not present." }
+                return $pdGroup
+            }
             $pdName = ([regex]::Match($Filter, "^displayName eq '(.*)'$").Groups[1].Value).Replace("''", "'")
-            @($global:simGroups | Where-Object { $_.DisplayName -eq $pdName })
+            # A new group is found by its name only after some time.
+            @($global:simGroups | Where-Object { $_.DisplayName -eq $pdName -and -not ($global:simGraphLag -and $_.Created) })
         }
         function global:Get-MgGroupMember { [CmdletBinding()] param([string]$GroupId, [switch]$All)
             $pdGroup = $global:simGroups | Where-Object { $_.Id -eq $GroupId } | Select-Object -First 1
@@ -198,11 +205,11 @@ public static class SimulatedMigrationTarget
             if ($Skip -gt 0) { return @() }
             $global:simAccounts
         }
-        function global:Get-CsAutoAttendant { [CmdletBinding()] param([string]$Identity, [string]$NameFilter)
-            @($global:simAttendants | Where-Object { "$($_.Name)".Contains($NameFilter) } | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
+        function global:Get-CsAutoAttendant { [CmdletBinding()] param([string]$Identity, [string]$NameFilter, [uint32]$First, [uint32]$Skip)
+            @($global:simAttendants | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
         }
-        function global:Get-CsCallQueue { [CmdletBinding()] param([string]$Identity, [string]$NameFilter, [int]$First)
-            @($global:simQueues | Where-Object { "$($_.Name)".Contains($NameFilter) } | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
+        function global:Get-CsCallQueue { [CmdletBinding()] param([string]$Identity, [string]$NameFilter, [int]$First, [int]$Skip)
+            @($global:simQueues | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
         }
         function global:Get-CsOnlineSchedule { [CmdletBinding()] param([string]$Id) @($global:simSchedules) }
 

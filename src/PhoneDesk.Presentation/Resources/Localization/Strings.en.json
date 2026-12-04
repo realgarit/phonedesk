@@ -1605,6 +1605,7 @@
   "MigrationPointMemberLeftOut": "The member {detail} is not added.",
   "MigrationPointLicenseMissing": "No free Teams Phone Resource Account license in the target tenant. Assign the license by hand.",
   "MigrationPointCallbackOff": "The callback stays off, because the group that gets its e-mail is not created. Switch it on by hand.",
+  "MigrationPointCreatedEarlier": "An earlier run of this import created this object as {detail}. It is used under that name.",
   "MigrationPointAccountInUse": "The resource account serves the object {detail} in the target tenant. Remove that link, or map the sign-in name to another domain.",
   "MigrationPointGroupNotCreatable": "Microsoft Graph cannot create a distribution list, a mail-enabled security group or a dynamic group. Create the group by hand, then check again: the import uses it by name.",
   "MigrationImportConfirm": "{steps} steps run. They create {create} objects and add members, licenses, settings and associations, also to the {reuse} objects that exist. Users are not created and phone numbers are not copied. Continue?",

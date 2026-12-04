@@ -227,6 +227,8 @@ public static class MigrationImport
     public const string AttendantCycle = "attendantCycle";
     /// <summary>The callback of a call queue stays off, because the group that gets its e-mail is not created.</summary>
     public const string CallbackOff = "callbackOff";
+    /// <summary>An earlier run of this import created the object under another name. It is used as it is.</summary>
+    public const string CreatedEarlier = "createdEarlier";
 
     // Blockers: the import does not run.
     /// <summary>An auto attendant, call queue or schedule of the same name exists in the target. Use a name prefix.</summary>
@@ -259,21 +261,39 @@ public static class MigrationImport
     /// <summary>Reads the tenant, its domains and its licenses. Only reads.</summary>
     public static string GetReadTargetTenantCommand() => ReadTenantTemplate;
 
-    /// <summary>Reads the objects of the target the import depends on, by sign-in name and by name. Only reads.</summary>
+    /// <summary>
+    /// Reads the objects of the target the import depends on, by sign-in name and by name, and the
+    /// objects an earlier run created, by the ID in its journal (key to ID). Only reads.
+    /// </summary>
     public static string GetReadTargetObjectsCommand(
         IEnumerable<string> upns,
         IEnumerable<string> groupNames,
         IEnumerable<string> attendantNames,
         IEnumerable<string> queueNames,
-        IEnumerable<string> scheduleNames)
-        => ReadObjectsTemplate.Replace("__REQUEST__", Encode(new
+        IEnumerable<string> scheduleNames,
+        IReadOnlyDictionary<string, string>? journaled = null)
+    {
+        List<string> Ids(string kind)
+            => Clean((journaled ?? new Dictionary<string, string>())
+                .Where(entry => string.Equals(KindOf(entry.Key), kind, StringComparison.Ordinal) && Guid.TryParse(entry.Value, out _))
+                .Select(entry => entry.Value));
+        return ReadObjectsTemplate.Replace("__REQUEST__", Encode(new
         {
             upns = Clean(upns),
             groups = Clean(groupNames),
             attendants = Clean(attendantNames),
             queues = Clean(queueNames),
-            schedules = Clean(scheduleNames)
+            schedules = Clean(scheduleNames),
+            journal = new
+            {
+                accounts = Ids(AccountKind),
+                groups = Ids(GroupKind),
+                attendants = Ids(AttendantKind),
+                queues = Ids(QueueKind),
+                schedules = Ids(ScheduleKind)
+            }
         }), StringComparison.Ordinal);
+    }
 
     /// <summary>Reads the target and compares it with the package. Only reads the tenant.</summary>
     /// <exception cref="InvalidDataException">The package or the target cannot be read.</exception>
@@ -306,10 +326,13 @@ public static class MigrationImport
             throw new InvalidDataException("The connected tenant is the tenant the package was read from. Connect to the target tenant.");
         }
 
+        var journal = MigrationImportJournal.Read(folder, tenant.TenantId);
         var request = Request(document, options);
         var objects = Parse<MigrationTarget>(await RunAsync(
             read,
-            GetReadTargetObjectsCommand(request.Upns, request.Groups, request.Attendants, request.Queues, request.Schedules),
+            GetReadTargetObjectsCommand(
+                request.Upns, request.Groups, request.Attendants, request.Queues, request.Schedules,
+                journal.Entries.ToDictionary(entry => entry.Key, entry => entry.Value.Id, StringComparer.Ordinal)),
             "MigrationImportReadObjects"));
         if (!string.Equals(objects.TenantId, tenant.TenantId, StringComparison.OrdinalIgnoreCase))
         {
@@ -330,7 +353,7 @@ public static class MigrationImport
             Queues = objects.Queues,
             Schedules = objects.Schedules
         };
-        return Compare(document, folder, target, options, MigrationImportJournal.Read(folder, target.TenantId));
+        return Compare(document, folder, target, options, journal);
     }
 
     // ---- comparing --------------------------------------------------------------------------------
@@ -443,6 +466,7 @@ public static class MigrationImport
         LicenseMissing => "No free Teams Phone Resource Account license in the target tenant. Assign the license by hand.",
         AttendantCycle => $"Calls to {point.Detail} are left out, because the auto attendants send calls to each other. Set this target by hand after the import.",
         CallbackOff => "The callback stays off, because the group that gets its e-mail is not created. Switch it on by hand.",
+        CreatedEarlier => $"An earlier run of this import created this object as {point.Detail}. It is used under that name.",
         NameTaken => "The name is taken in the target tenant. Use a name prefix.",
         AccountTaken => $"The sign-in name {point.Detail} is taken in the target tenant.",
         AccountInUse => $"The resource account serves the object {point.Detail} in the target tenant. Remove that link, or map the sign-in name to another domain.",
@@ -674,7 +698,7 @@ public static class MigrationImport
             {
                 var key = GroupKind + ":" + group.Id;
                 var name = _options.Name(group.DisplayName);
-                var ids = Named(_target.Groups, name);
+                var ids = IdsFor(key, GroupKind, _target.Groups, name);
                 if (ids.Count > 1)
                 {
                     Block(key, GroupKind, group.DisplayName, name, GroupAmbiguous, ids.Count.ToString(CultureInfo.InvariantCulture));
@@ -687,7 +711,7 @@ public static class MigrationImport
                     _existing[key] = id;
                     _groups[group.Id] = () => JsonValue.Create(id)!;
                     // A group this import created gets the members an earlier run could not add; any other group is used as it is.
-                    var present = _target.Groups.Where(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)).SelectMany(item => item.Members);
+                    var present = _target.Groups.Where(item => item.Ids.Contains(id, StringComparer.OrdinalIgnoreCase)).SelectMany(item => item.Members);
                     var missing = Created(key, id) ? Members(group, name, present) : new JsonArray();
                     if (missing.Count > 0)
                     {
@@ -769,15 +793,24 @@ public static class MigrationImport
                 var key = AccountKind + ":" + account.Id;
                 var upn = _options.MapUpn(account.UserPrincipalName);
                 var name = _options.Name(account.DisplayName);
+                // The account an earlier run created is used whatever its sign-in name is now.
+                var journaled = _journal.Entries.TryGetValue(key, out var entry)
+                    ? _target.Accounts.FirstOrDefault(found => string.Equals(found.Id, entry.Id, StringComparison.OrdinalIgnoreCase))
+                    : null;
                 var domain = upn[(upn.LastIndexOf('@') + 1)..];
-                if (!_target.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase))
+                if (journaled is null && !_target.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase))
                 {
                     Block(key, AccountKind, account.UserPrincipalName, upn, DomainMissing, domain);
                     continue;
                 }
 
-                var existing = _target.Accounts.FirstOrDefault(found => string.Equals(found.Upn, upn, StringComparison.OrdinalIgnoreCase));
-                var user = FindUser(upn);
+                if (journaled is not null && !string.Equals(journaled.Upn, upn, StringComparison.OrdinalIgnoreCase))
+                {
+                    _points.Add(new MigrationImportPoint(CreatedEarlier, MigrationPackage.ResourceAccountType, upn, journaled.Upn, false));
+                }
+
+                var existing = journaled ?? _target.Accounts.FirstOrDefault(found => string.Equals(found.Upn, upn, StringComparison.OrdinalIgnoreCase));
+                var user = FindUser(existing?.Upn ?? upn);
                 if (existing is null && user is not null)
                 {
                     Block(key, AccountKind, account.UserPrincipalName, upn, AccountTaken, upn);
@@ -1522,9 +1555,29 @@ public static class MigrationImport
         /// Decides what happens with an object of a name that must be free: it is created, it is
         /// reused when this package's earlier import created it, or the name blocks the import.
         /// </summary>
+        /// <summary>
+        /// The IDs of the object of the key: the one an earlier run of this import created, when the
+        /// target still has it, whatever its name is now; otherwise those of the objects of the name.
+        /// </summary>
+        private List<string> IdsFor(string key, string kind, List<MigrationTargetNamed> list, string name)
+        {
+            if (_journal.Entries.TryGetValue(key, out var entry) &&
+                list.FirstOrDefault(item => item.Ids.Contains(entry.Id, StringComparer.OrdinalIgnoreCase)) is { } found)
+            {
+                if (!string.Equals(found.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    _points.Add(new MigrationImportPoint(CreatedEarlier, ObjectTypeOf(kind), name, found.Name, false));
+                }
+
+                return new List<string> { entry.Id };
+            }
+
+            return Named(list, name);
+        }
+
         private bool TakeName(string key, string kind, string sourceName, string name, List<MigrationTargetNamed> taken)
         {
-            var ids = Named(taken, name);
+            var ids = IdsFor(key, kind, taken, name);
             if (ids.Count == 0)
             {
                 _items.Add(new MigrationImportItem(key, kind, sourceName, name, MigrationImportAction.Create, string.Empty));
@@ -1682,10 +1735,11 @@ public static class MigrationImport
             $pdGone = 'does not exist|ResourceNotFound'
 
             $pdUsers = @()
-            foreach ($pdUpn in @(@($pdRequest.upns) | Where-Object { $_ })) {
+            $pdReadUser = {
+                param($pdUpn)
                 try {
                     $pdUser = Get-MgUser -UserId ([string]$pdUpn) -Property 'Id,UserPrincipalName,UsageLocation,AssignedLicenses' -ErrorAction Stop
-                    $pdUsers += @([ordered]@{
+                    @([ordered]@{
                         upn = [string]$pdUpn
                         found = $true
                         id = [string]$pdUser.Id
@@ -1695,15 +1749,21 @@ public static class MigrationImport
                 }
                 catch {
                     if ("$_" -notmatch $pdGone) { throw }
-                    $pdUsers += @([ordered]@{ upn = [string]$pdUpn; found = $false; id = ''; usageLocation = ''; skuIds = @() })
+                    @([ordered]@{ upn = [string]$pdUpn; found = $false; id = ''; usageLocation = ''; skuIds = @() })
                 }
             }
+            foreach ($pdUpn in @(@($pdRequest.upns) | Where-Object { $_ })) { $pdUsers += @(& $pdReadUser $pdUpn) }
 
             # Teams returns at most 100 resource accounts for one call. A page that brings nothing new ends the read.
             $pdAccounts = @()
             $pdSeen = @{}
             $pdSkip = 0
             $pdWanted = @(@($pdRequest.upns) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+            # Objects an earlier run of the import created are also found by their ID: their name can have
+            # changed (another prefix or domain map, a rename in Teams), and Graph finds a new one by its name
+            # only after some time.
+            $pdJournal = $pdRequest.journal
+            $pdJournalAccounts = @(@($pdJournal.accounts) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
             do {
                 $pdPage = @(Get-CsOnlineApplicationInstance -ResultSize 100 -Skip $pdSkip -ErrorAction Stop | Where-Object { $_ -and $_.ObjectId })
                 $pdNew = 0
@@ -1712,7 +1772,7 @@ public static class MigrationImport
                     if ($pdSeen.ContainsKey($pdKey)) { continue }
                     $pdSeen[$pdKey] = $true
                     $pdNew++
-                    if ($pdWanted -contains ([string]$pdFound.UserPrincipalName).ToLowerInvariant()) {
+                    if ($pdWanted -contains ([string]$pdFound.UserPrincipalName).ToLowerInvariant() -or $pdJournalAccounts -contains $pdKey.ToLowerInvariant()) {
                         # An account that serves nothing has no association, and Teams answers with an error whose
                         # text is not known. Any error counts as "serves nothing": the link step finds out later.
                         $pdServes = ''
@@ -1727,6 +1787,9 @@ public static class MigrationImport
                 if ($pdPage.Count -eq 100 -and $pdNew -eq 0) { throw 'Teams returned the same page of results again. The list cannot be read completely.' }
                 $pdSkip += 100
             } while ($pdPage.Count -eq 100)
+            foreach ($pdAccount in $pdAccounts) {
+                if ($pdWanted -notcontains ([string]$pdAccount.upn).ToLowerInvariant()) { $pdUsers += @(& $pdReadUser ([string]$pdAccount.upn)) }
+            }
 
             $pdGroups = @()
             foreach ($pdName in @(@($pdRequest.groups) | Where-Object { $_ })) {
@@ -1737,11 +1800,34 @@ public static class MigrationImport
                 if ($pdIds.Count -eq 1) { $pdMembers = @(@(Get-MgGroupMember -GroupId $pdIds[0] -All -ErrorAction Stop) | Where-Object { $_ -and $_.Id } | ForEach-Object { [string]$_.Id }) }
                 $pdGroups += @([ordered]@{ name = [string]$pdName; ids = @($pdIds); members = @($pdMembers) })
             }
+            foreach ($pdId in @(@($pdJournal.groups) | Where-Object { $_ })) {
+                try { $pdGroup = Get-MgGroup -GroupId ([string]$pdId) -Property 'Id,DisplayName' -ErrorAction Stop }
+                catch { if ("$_" -notmatch $pdGone) { throw }; continue }
+                $pdMembers = @(@(Get-MgGroupMember -GroupId ([string]$pdId) -All -ErrorAction Stop) | Where-Object { $_ -and $_.Id } | ForEach-Object { [string]$_.Id })
+                $pdGroups += @([ordered]@{ name = [string]$pdGroup.DisplayName; ids = @([string]$pdGroup.Id); members = @($pdMembers) })
+            }
 
             $pdAttendants = @()
             foreach ($pdName in @(@($pdRequest.attendants) | Where-Object { $_ })) {
                 $pdIds = @(@(Get-CsAutoAttendant -NameFilter ([string]$pdName) -ErrorAction Stop) | Where-Object { $_ -and $_.Name -eq [string]$pdName } | ForEach-Object { [string]$_.Identity })
                 $pdAttendants += @([ordered]@{ name = [string]$pdName; ids = @($pdIds) })
+            }
+            $pdJournalAttendants = @(@($pdJournal.attendants) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+            if ($pdJournalAttendants.Count -gt 0) {
+                $pdSkip = 0
+                $pdSeen = @{}
+                do {
+                    $pdPage = @(Get-CsAutoAttendant -First 100 -Skip $pdSkip -ErrorAction Stop | Where-Object { $_ -and $_.Identity })
+                    $pdNew = 0
+                    foreach ($pdFound in $pdPage) {
+                        if ($pdSeen.ContainsKey([string]$pdFound.Identity)) { continue }
+                        $pdSeen[[string]$pdFound.Identity] = $true
+                        $pdNew++
+                        if ($pdJournalAttendants -contains ([string]$pdFound.Identity).ToLowerInvariant()) { $pdAttendants += @([ordered]@{ name = [string]$pdFound.Name; ids = @([string]$pdFound.Identity) }) }
+                    }
+                    if ($pdPage.Count -eq 100 -and $pdNew -eq 0) { throw 'Teams returned the same page of results again. The list cannot be read completely.' }
+                    $pdSkip += 100
+                } while ($pdPage.Count -eq 100)
             }
 
             $pdQueues = @()
@@ -1749,13 +1835,34 @@ public static class MigrationImport
                 $pdIds = @(@(Get-CsCallQueue -NameFilter ([string]$pdName) -First 100 -ErrorAction Stop) | Where-Object { $_ -and $_.Name -eq [string]$pdName } | ForEach-Object { [string]$_.Identity })
                 $pdQueues += @([ordered]@{ name = [string]$pdName; ids = @($pdIds) })
             }
+            $pdJournalQueues = @(@($pdJournal.queues) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+            if ($pdJournalQueues.Count -gt 0) {
+                $pdSkip = 0
+                $pdSeen = @{}
+                do {
+                    $pdPage = @(Get-CsCallQueue -First 100 -Skip $pdSkip -ErrorAction Stop | Where-Object { $_ -and $_.Identity })
+                    $pdNew = 0
+                    foreach ($pdFound in $pdPage) {
+                        if ($pdSeen.ContainsKey([string]$pdFound.Identity)) { continue }
+                        $pdSeen[[string]$pdFound.Identity] = $true
+                        $pdNew++
+                        if ($pdJournalQueues -contains ([string]$pdFound.Identity).ToLowerInvariant()) { $pdQueues += @([ordered]@{ name = [string]$pdFound.Name; ids = @([string]$pdFound.Identity) }) }
+                    }
+                    if ($pdPage.Count -eq 100 -and $pdNew -eq 0) { throw 'Teams returned the same page of results again. The list cannot be read completely.' }
+                    $pdSkip += 100
+                } while ($pdPage.Count -eq 100)
+            }
 
             $pdSchedules = @()
             $pdAllSchedules = @()
-            if (@($pdRequest.schedules).Count -gt 0) { $pdAllSchedules = @(Get-CsOnlineSchedule -ErrorAction Stop | Where-Object { $_ }) }
+            $pdJournalSchedules = @(@($pdJournal.schedules) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+            if (@($pdRequest.schedules).Count -gt 0 -or $pdJournalSchedules.Count -gt 0) { $pdAllSchedules = @(Get-CsOnlineSchedule -ErrorAction Stop | Where-Object { $_ }) }
             foreach ($pdName in @(@($pdRequest.schedules) | Where-Object { $_ })) {
                 $pdIds = @($pdAllSchedules | Where-Object { $_.Name -eq [string]$pdName } | ForEach-Object { [string]$_.Id })
                 $pdSchedules += @([ordered]@{ name = [string]$pdName; ids = @($pdIds) })
+            }
+            foreach ($pdFound in @($pdAllSchedules | Where-Object { $pdJournalSchedules -contains ([string]$_.Id).ToLowerInvariant() })) {
+                $pdSchedules += @([ordered]@{ name = [string]$pdFound.Name; ids = @([string]$pdFound.Id) })
             }
 
             $pdDocument = [ordered]@{

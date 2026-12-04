@@ -628,6 +628,7 @@ namespace PhoneDesk.ViewModels
                 MigrationImport.LicenseMissing => UiTextKey.MigrationPointLicenseMissing,
                 MigrationImport.AttendantCycle => UiTextKey.MigrationPointAttendantCycle,
                 MigrationImport.CallbackOff => UiTextKey.MigrationPointCallbackOff,
+                MigrationImport.CreatedEarlier => UiTextKey.MigrationPointCreatedEarlier,
                 MigrationImport.NameTaken => UiTextKey.MigrationPointNameTaken,
                 MigrationImport.AccountTaken => UiTextKey.MigrationPointAccountTaken,
                 MigrationImport.AccountInUse => UiTextKey.MigrationPointAccountInUse,

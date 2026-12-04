@@ -2022,10 +2022,14 @@ public static class MigrationImport
                         if ($pdStep.skuId) { & $pdRetry { Set-MgUserLicense -UserId $pdAccountId -AddLicenses @(@{ SkuId = [string]$pdStep.skuId }) -RemoveLicenses @() -ErrorAction Stop | Out-Null } }
                     }
                     'audio' {
+                        # Teams deletes an audio file that nothing uses after 48 to 72 hours: an upload of an earlier
+                        # run that cannot be read any more is uploaded again.
+                        $pdFile = $null
                         if ($pdStep.existingId) {
-                            $pdFile = Get-CsOnlineAudioFile -Identity ([string]$pdStep.existingId) -ApplicationId ([string]$pdStep.application) -ErrorAction Stop
+                            try { $pdFile = Get-CsOnlineAudioFile -Identity ([string]$pdStep.existingId) -ApplicationId ([string]$pdStep.application) -ErrorAction Stop }
+                            catch { $pdFile = $null }
                         }
-                        else {
+                        if (-not $pdFile -or -not $pdFile.Id) {
                             $pdBytes = [System.IO.File]::ReadAllBytes([string]$pdStep.path)
                             $pdFile = Import-CsOnlineAudioFile -ApplicationId ([string]$pdStep.application) -FileName ([string]$pdStep.name) -Content $pdBytes -ErrorAction Stop
                             Write-Host "PDIMPORT_CREATED: $pdKey|$($pdFile.Id)|$($pdStep.name)"

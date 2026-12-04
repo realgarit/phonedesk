@@ -264,6 +264,24 @@ public sealed class MigrationImportTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_UploadsAnAudioFileAgain_WhenTeamsDeletedTheUploadOfARunBefore()
+    {
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailAttendant = 'Main AA'", Cancellation);
+        await ApplyAsync(target, await CompareAsync(target, package));
+        // Nothing used the greeting of the auto attendant that failed: Teams deleted it.
+        await target.ExecuteCommandAsync(
+            "$global:simFailAttendant = ''; $global:simAudioFiles = @($global:simAudioFiles | Where-Object { $_.FileName -ne 'welcome.wav' })", Cancellation);
+
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        Assert.Contains(outcome.Created, item => item.Kind == MigrationImport.AudioKind && item.Name == "welcome.wav");
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
     public async Task Compare_UsesTheResourceAccountsARunBeforeCreated_WhenTheDomainMapChanged()
     {
         var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);

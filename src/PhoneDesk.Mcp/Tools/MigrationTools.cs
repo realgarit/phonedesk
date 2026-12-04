@@ -125,10 +125,11 @@ internal sealed class MigrationTools
                     if (LedgerType(created, document) is { } type)
                     {
                         // The comparison read the target right before the run: without a full backup its
-                        // names prove that an object of another name is new.
+                        // names prove that an object of another name is new. The ID comes from the run's
+                        // own line, so no object costs a read of the tenant.
                         await _guard.ClaimProvenAsync(
                             type, created.Name, "MigrationImport", output, CancellationToken.None,
-                            plan.TargetNames.GetValueOrDefault(created.Kind));
+                            plan.TargetNames.GetValueOrDefault(created.Kind), created.Id);
                     }
                 }
             }
@@ -195,6 +196,8 @@ internal sealed class MigrationTools
                         ? "The run stopped before its end. Call import_migration_package without planId to see what is left."
                         : outcome.Succeeded
                             ? "Assign phone numbers to the resource accounts and work through the open points."
+                            : outcome.OnlyErrorsAfterCreate
+                            ? "Every object was created, but Teams reported an error after it made the objects in failed. Check each of them in Teams; nothing is left to run. Then assign phone numbers and work through the open points."
                             : "Fix the cause of the failed steps, then call import_migration_package again: what was created is used again and not created twice."
             };
         });

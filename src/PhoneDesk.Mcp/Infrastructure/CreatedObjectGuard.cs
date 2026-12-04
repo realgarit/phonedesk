@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PhoneDesk.Portability;
+using PhoneDesk.Services;
 using PhoneDesk.Services.Interfaces;
 
 namespace PhoneDesk.Mcp;
@@ -108,10 +109,11 @@ internal sealed class CreatedObjectGuard
     /// still show that the object did not exist before; without that backup, the names the tenant
     /// held right before the change (<paramref name="namesBefore"/>) are the proof.
     /// </summary>
+    /// <param name="knownId">The immutable ID the script printed for the object. It is stored without a read of the tenant.</param>
     public Task ClaimProvenAsync(
         TenantObjectType type, string name, string operation, string? output, CancellationToken cancellationToken,
-        IReadOnlyCollection<string>? namesBefore = null)
-        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: true, namesBefore, cancellationToken);
+        IReadOnlyCollection<string>? namesBefore = null, string? knownId = null)
+        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: true, namesBefore, cancellationToken, knownId);
 
     /// <summary>Records a created object and stores its immutable ID when the tenant already shows it.</summary>
     public Task ClaimAsync(
@@ -121,11 +123,17 @@ internal sealed class CreatedObjectGuard
 
     private async Task ClaimAndStoreIdAsync(
         TenantObjectType type, string name, string operation, string? output, bool provenByItsOwnOutputLine,
-        IReadOnlyCollection<string>? namesBefore, CancellationToken cancellationToken)
+        IReadOnlyCollection<string>? namesBefore, CancellationToken cancellationToken, string? knownId = null)
     {
         Claim(type, name, operation, output, provenByItsOwnOutputLine, namesBefore);
         if (type == TenantObjectType.M365Group || !_ledger.Contains(_tenant.TenantId, type, name))
         {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(knownId))
+        {
+            TryStoreObjectId(type, name, new[] { knownId });
             return;
         }
 
@@ -318,7 +326,7 @@ internal sealed class CreatedObjectGuard
         return (result.Value ?? string.Empty)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(line => line.StartsWith(marker, StringComparison.Ordinal))
-            .Select(line => line[marker.Length..].Split('|'))
+            .Select(line => TenantDocumentationSnapshotParser.SplitNameFirst(line[marker.Length..], 4))
             .Where(fields => fields.Length >= 2 && SameName(fields[0], name))
             .Select(fields => fields[1].Trim())
             .ToList();

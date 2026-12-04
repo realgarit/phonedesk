@@ -120,7 +120,7 @@ public enum MigrationImportAction
 /// <summary>One object of the package and what the import does with it.</summary>
 public sealed record MigrationImportItem(string Key, string Kind, string SourceName, string TargetName, MigrationImportAction Action, string Detail);
 
-/// <summary>A step of the run: its kind (group, account, schedule, queue, attendant, update, link) and the object it works on.</summary>
+/// <summary>A step of the run: its kind (group, account, audio, schedule, queue, attendant, attendantSettings, update, link) and the object it works on.</summary>
 public sealed record MigrationImportStep(string Key, string Kind, string Name);
 
 /// <summary>
@@ -185,6 +185,13 @@ public sealed record MigrationImportOutcome(
     public IReadOnlyList<MigrationImportCreated> Done { get; init; } = Array.Empty<MigrationImportCreated>();
 
     public bool Succeeded => Completed && Failed.Count == 0 && Skipped.Count == 0;
+
+    /// <summary>
+    /// The run reached its end and every failed step made its object anyway: Teams reported an error
+    /// after it had made it. Nothing is left to do, but each such object must be checked in Teams.
+    /// </summary>
+    public bool OnlyErrorsAfterCreate => Completed && Skipped.Count == 0 && Failed.Count > 0 &&
+                                         Failed.All(problem => Created.Any(created => created.Key == problem.Key));
 }
 
 public sealed record MigrationImportCreated(string Key, string Kind, string Id, string Name);
@@ -240,8 +247,14 @@ public static class MigrationImport
     public const string CallbackOff = "callbackOff";
     /// <summary>An earlier run of this import created the object under another name. It is used as it is.</summary>
     public const string CreatedEarlier = "createdEarlier";
-    /// <summary>A resource account that serves nothing is left out, because it would stop the import (<c>Detail</c> is that reason's code).</summary>
-    public const string UnusedAccountLeftOut = "unusedAccountLeftOut";
+    /// <summary>
+    /// A resource account that is no auto attendant's or call queue's own account (it serves nothing, or
+    /// it is only a caller ID) is left out instead of stopping the import. <c>Detail</c> is the reason as
+    /// "code:value" (<see cref="LeftOutReason"/>): a blocker code, or <see cref="OtherApplication"/>.
+    /// </summary>
+    public const string AccountLeftOut = "accountLeftOut";
+    /// <summary>The reason of <see cref="AccountLeftOut"/> for an account of an application that is not part of a phone system.</summary>
+    public const string OtherApplication = "otherApplication";
 
     // Blockers: the import does not run.
     /// <summary>An auto attendant, call queue or schedule of the same name exists in the target. Use a name prefix.</summary>
@@ -480,7 +493,8 @@ public static class MigrationImport
         AttendantCycle => $"Calls to {point.Detail} are left out, because the auto attendants send calls to each other. Set this target by hand after the import.",
         CallbackOff => "The callback stays off, because the group that gets its e-mail is not created. Switch it on by hand.",
         CreatedEarlier => $"An earlier run of this import created this object as {point.Detail}. It is used under that name.",
-        UnusedAccountLeftOut => "The resource account serves nothing and is left out, because the import cannot create it under this sign-in name. Create it by hand if it is needed.",
+        AccountLeftOut => $"The resource account is no auto attendant's or call queue's own account and is left out. {Sentence(LeftOutReason(point))} Create it by hand if it is needed.",
+        OtherApplication => $"It belongs to the application {point.Detail}, which is not part of the phone system.",
         NameTaken => "The name is taken in the target tenant. Use a name prefix.",
         AccountTaken => $"The sign-in name {point.Detail} is taken in the target tenant.",
         AccountInUse => $"The resource account serves the object {point.Detail} in the target tenant. Remove that link, or map the sign-in name to another domain.",
@@ -490,6 +504,15 @@ public static class MigrationImport
         ScheduleType => $"The schedule type {point.Detail} is not created by this version.",
         _ => $"{point.Code} {point.Detail}".Trim()
     };
+
+    /// <summary>The reason of an <see cref="AccountLeftOut"/> point as a point of its own, for its sentence.</summary>
+    public static MigrationImportPoint LeftOutReason(MigrationImportPoint point)
+    {
+        var colon = point.Detail.IndexOf(':', StringComparison.Ordinal);
+        return colon < 0
+            ? point with { Code = point.Detail, Detail = string.Empty }
+            : point with { Code = point.Detail[..colon], Detail = point.Detail[(colon + 1)..] };
+    }
 
     /// <summary>The kind of an object, from its key.</summary>
     public static string KindOf(string key)
@@ -516,25 +539,31 @@ public static class MigrationImport
             UsedSchedules(document).Select(schedule => options.Name(schedule.Name)).ToList());
     }
 
-    /// <summary>The resource accounts an auto attendant or a call queue of the package uses: as its own account or as its caller ID.</summary>
-    private static HashSet<string> UsedAccountIds(MigrationPackageDocument document)
+    /// <summary>The own resource accounts of the auto attendants and call queues of the package. Only these can stop the import.</summary>
+    private static HashSet<string> ServedAccountIds(MigrationPackageDocument document)
         => document.AutoAttendants.SelectMany(attendant => attendant.ResourceAccountIds)
-            .Concat(document.CallQueues.SelectMany(queue => queue.ResourceAccountIds.Concat(queue.OboResourceAccountIds)))
+            .Concat(document.CallQueues.SelectMany(queue => queue.ResourceAccountIds))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    private static bool IsPhoneSystemAccount(MigrationPackageDocument document, MigrationResourceAccount account)
+        => ServedAccountIds(document).Contains(account.Id) ||
+           document.CallQueues.Any(queue => queue.OboResourceAccountIds.Contains(account.Id, StringComparer.OrdinalIgnoreCase)) ||
+           string.Equals(account.ApplicationId, ConstantsService.TeamsPhone.AutoAttendantAppId, StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(account.ApplicationId, ConstantsService.TeamsPhone.CallQueueAppId, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// The resource accounts the import creates: those the package uses, then the auto attendant and
-    /// call queue accounts that serve nothing (one can hold a number kept for later). Accounts of other
-    /// applications are not part of the phone system. The used ones come first, so they get the free licenses first.
+    /// The resource accounts the import creates: the own accounts of auto attendants and call queues,
+    /// then the caller-ID accounts of call queues, then the auto attendant and call queue accounts that
+    /// serve nothing (one can hold a number kept for later), in this order, so the free licenses go to
+    /// the first ones. Accounts of other applications are not part of the phone system.
     /// </summary>
     private static IEnumerable<MigrationResourceAccount> ImportedAccounts(MigrationPackageDocument document)
     {
-        var used = UsedAccountIds(document);
+        var served = ServedAccountIds(document);
+        var callerIds = document.CallQueues.SelectMany(queue => queue.OboResourceAccountIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return document.ResourceAccounts
-            .Where(account => used.Contains(account.Id) ||
-                              string.Equals(account.ApplicationId, ConstantsService.TeamsPhone.AutoAttendantAppId, StringComparison.OrdinalIgnoreCase) ||
-                              string.Equals(account.ApplicationId, ConstantsService.TeamsPhone.CallQueueAppId, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(account => used.Contains(account.Id) ? 0 : 1)
+            .Where(account => IsPhoneSystemAccount(document, account))
+            .OrderBy(account => served.Contains(account.Id) ? 0 : callerIds.Contains(account.Id) ? 1 : 2)
             .ThenBy(account => account.UserPrincipalName, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -829,20 +858,26 @@ public static class MigrationImport
         {
             var sku = _target.Skus.FirstOrDefault(sku => string.Equals(sku.SkuPartNumber, PhoneSystemSku, StringComparison.OrdinalIgnoreCase));
             var free = sku is null ? 0 : Math.Max(0, sku.Enabled - sku.Consumed);
-            var used = UsedAccountIds(_document);
+            var served = ServedAccountIds(_document);
+            foreach (var account in _document.ResourceAccounts.Where(account => !IsPhoneSystemAccount(_document, account)))
+            {
+                _points.Add(new MigrationImportPoint(AccountLeftOut, MigrationPackage.ResourceAccountType, _options.MapUpn(account.UserPrincipalName), OtherApplication + ":" + account.ApplicationId, false));
+            }
+
             foreach (var account in ImportedAccounts(_document))
             {
                 var key = AccountKind + ":" + account.Id;
-                // An account that serves nothing never stops the import: it is left out with a point.
+                // Only an auto attendant's or call queue's own account stops the import. A caller-ID account
+                // and one that serves nothing are left out with a point; the queue is then made without that caller ID.
                 void Refuse(string code, string detail)
                 {
-                    if (used.Contains(account.Id))
+                    if (served.Contains(account.Id))
                     {
                         Block(key, AccountKind, account.UserPrincipalName, _options.MapUpn(account.UserPrincipalName), code, detail);
                     }
                     else
                     {
-                        _points.Add(new MigrationImportPoint(UnusedAccountLeftOut, MigrationPackage.ResourceAccountType, _options.MapUpn(account.UserPrincipalName), code, false));
+                        _points.Add(new MigrationImportPoint(AccountLeftOut, MigrationPackage.ResourceAccountType, _options.MapUpn(account.UserPrincipalName), code + ":" + detail, false));
                     }
                 }
 
@@ -950,6 +985,23 @@ public static class MigrationImport
 
             var account = _document.ResourceAccounts.FirstOrDefault(account => string.Equals(account.Id, sourceId, StringComparison.OrdinalIgnoreCase));
             _points.Add(new MigrationImportPoint(TargetLeftOut, objectType, objectName, account?.UserPrincipalName ?? sourceId, false));
+            return null;
+        }
+
+        /// <summary>A caller-ID account. One left out has its own point already; its queue gets no caller ID.</summary>
+        private JsonNode? CallerIdAccount(string sourceId, string objectType, string objectName)
+        {
+            if (_accounts.Contains(sourceId))
+            {
+                return Ref(AccountKind + ":" + sourceId);
+            }
+
+            var account = _document.ResourceAccounts.FirstOrDefault(account => string.Equals(account.Id, sourceId, StringComparison.OrdinalIgnoreCase));
+            if (account is null)
+            {
+                _points.Add(new MigrationImportPoint(TargetLeftOut, objectType, objectName, sourceId, false));
+            }
+
             return null;
         }
 
@@ -1104,7 +1156,9 @@ public static class MigrationImport
                 p["ServiceLevelThresholdResponseTimeInSecond"] = serviceLevel;
             }
 
-            SetArray(p, "OboResourceAccountIds", queue.OboResourceAccountIds.Select(id => Account(id, type, name)));
+            // The caller ID is set after the queue exists, in the step that sets the later exits: a new
+            // account that Teams does not take yet as a caller ID then fails that step alone, not the queue.
+            SetArray(later, "OboResourceAccountIds", queue.OboResourceAccountIds.Select(id => CallerIdAccount(id, type, name)));
             SetArray(p, "AuthorizedUsers", queue.AuthorizedUsers.Select(id => (JsonNode?)Value(User(id, type, name))));
             SetArray(p, "HideAuthorizedUsers", queue.HideAuthorizedUsers.Select(id => (JsonNode?)Value(User(id, type, name))));
             if (create)
@@ -1664,7 +1718,13 @@ public static class MigrationImport
         private bool TakeName(string key, string kind, string sourceName, string name, List<MigrationTargetNamed> taken)
         {
             var ids = IdsFor(key, kind, taken, name);
-            if (ids.Count == 0)
+            // Two objects of the package can have one name (every auto attendant PhoneDesk made has an
+            // "After Hours Schedule"). When an earlier run made only the other one, the name is taken by
+            // this import itself, not by the target: this one is still created.
+            var takenByThisImport = ids.Count > 0 && !(_journal.Entries.TryGetValue(key, out var own) && ids.Contains(own.Id, StringComparer.OrdinalIgnoreCase)) &&
+                                    ids.All(id => _journal.Entries.Any(other => other.Key != key && KindOf(other.Key) == kind &&
+                                                                               string.Equals(other.Value.Id, id, StringComparison.OrdinalIgnoreCase)));
+            if (ids.Count == 0 || takenByThisImport)
             {
                 _items.Add(new MigrationImportItem(key, kind, sourceName, name, MigrationImportAction.Create, string.Empty));
                 return true;
@@ -2056,9 +2116,17 @@ public static class MigrationImport
         # the name before the run, so an object of the name now that this run does not know already
         # (created by an earlier step under the same name, or reused) is the one this step made, when
         # it is the only one. A new object can take some seconds to be found by name.
+        # A name whose create failed without a found object is not adopted later in the run: an object of
+        # that name found then can be the one the earlier step made, after its search ended. The waits of
+        # all searches together are capped, so many real failures do not stretch the run.
+        $pdUnsure = @{}
+        $pdFindWaits = @{ count = 0 }
         $pdFindCreated = {
             param($pdKind, $pdName)
             if (-not $pdName -or $pdKind -notin @('attendant', 'queue', 'schedule')) { return $null }
+            $pdUnsureKey = "$($pdKind):$($pdName)".ToLowerInvariant()
+            if ($pdUnsure.ContainsKey($pdUnsureKey)) { return $null }
+            $pdUnsure[$pdUnsureKey] = $true
             $pdKnown = @($pdMap.Values | ForEach-Object { ([string]$_).ToLowerInvariant() })
             foreach ($pdTry in 1..3) {
                 try {
@@ -2069,11 +2137,11 @@ public static class MigrationImport
                     $pdIds = @($pdFound | Where-Object { $_ -and [string]$_.Name -eq $pdName } |
                         ForEach-Object { if ($_.Identity) { [string]$_.Identity } else { [string]$_.Id } } |
                         Where-Object { $_ -and $pdKnown -notcontains $_.ToLowerInvariant() } | Select-Object -Unique)
-                    if ($pdIds.Count -eq 1) { return $pdIds[0] }
+                    if ($pdIds.Count -eq 1) { $pdUnsure.Remove($pdUnsureKey); return $pdIds[0] }
                     if ($pdIds.Count -gt 1) { return $null }
                 }
                 catch { }
-                if ($pdTry -lt 3) { Start-Sleep -Seconds 5 }
+                if ($pdTry -lt 3 -and $pdFindWaits.count -lt 12) { $pdFindWaits.count++; Start-Sleep -Seconds 5 }
             }
             return $null
         }
@@ -2167,17 +2235,22 @@ public static class MigrationImport
                     }
                     'attendantSettings' {
                         $pdAttendantId = & $pdEval $pdStep.attendant
-                        $pdAttendant = Get-CsAutoAttendant -Identity $pdAttendantId -ErrorAction Stop
-                        foreach ($pdSetting in @($pdStep.settings.PSObject.Properties)) { $pdAttendant.($pdSetting.Name) = $pdSetting.Value }
-                        Set-CsAutoAttendant -Instance $pdAttendant -ErrorAction Stop | Out-Null
+                        # The auto attendant was made seconds earlier and can take some seconds to be found.
+                        & $pdRetry {
+                            $pdAttendant = Get-CsAutoAttendant -Identity $pdAttendantId -ErrorAction Stop
+                            foreach ($pdSetting in @($pdStep.settings.PSObject.Properties)) { $pdAttendant.($pdSetting.Name) = $pdSetting.Value }
+                            Set-CsAutoAttendant -Instance $pdAttendant -ErrorAction Stop | Out-Null
+                        }
                         Write-Host "PDIMPORT_DONE: $pdKey|$pdAttendantId|$($pdStep.name)"
                     }
                     'update' {
-                        & $pdEval $pdStep.create | Out-Null
+                        # A caller-ID account made by this run can take some seconds to be found.
+                        & $pdRetry { & $pdEval $pdStep.create | Out-Null }
                         Write-Host "PDIMPORT_DONE: $pdKey|$(& $pdEval $pdStep.create.params.Identity)|$($pdStep.name)"
                     }
                     default {
                         $pdLateError = $null
+                        $pdResult = $null
                         try { $pdResult = & $pdEval $pdStep.create }
                         catch {
                             $pdFoundId = & $pdFindCreated ([string]$pdStep.kind) ([string]$pdStep.create.params.Name)
@@ -2186,7 +2259,11 @@ public static class MigrationImport
                             $pdResult = [pscustomobject]@{ Identity = $pdFoundId }
                         }
                         $pdId = if ($pdResult.Identity) { [string]$pdResult.Identity } else { [string]$pdResult.Id }
-                        if (-not $pdId) { throw 'Teams returned no ID for the new object.' }
+                        if (-not $pdId) {
+                            # Teams answered without an ID: the object can still be there.
+                            $pdId = & $pdFindCreated ([string]$pdStep.kind) ([string]$pdStep.create.params.Name)
+                            if (-not $pdId) { throw 'Teams returned no ID for the new object.' }
+                        }
                         $pdMap[$pdKey] = $pdId
                         Write-Host "PDIMPORT_CREATED: $pdKey|$pdId|$($pdStep.name)"
                         if ($pdLateError) {

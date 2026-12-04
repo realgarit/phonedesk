@@ -327,14 +327,23 @@ What the import does:
 - The dial-by-name setting of an auto attendant (`UserNameExtension`) is not sent with
   `New-CsAutoAttendant`, because MicrosoftTeams 8.1.0 then fails after the auto attendant is made.
   A value other than `None` is saved in its own step right after.
-- When a create step of an auto attendant, call queue or schedule reports an error, the import
-  reads the tenant for an object of that name the run has not recorded yet. One such object is
-  recorded as created, with a failure line, so a second run does not make it again.
-- A resource account that serves no auto attendant and no call queue is created too, for example
-  the account whose number is the caller ID of a queue. Only accounts of the auto attendant or call
-  queue application are carried. Such an account never blocks the import: when it cannot be
-  created it is left out with the point `unusedAccountLeftOut`, and accounts that serve something
-  get the free licenses first.
+- When a create step of an auto attendant, call queue or schedule reports an error, or Teams
+  answers without an ID, the import reads the tenant for an object of that name the run has not
+  recorded yet. One such object is recorded as created, with a failure line, so a second run does
+  not make it again; two such objects record nothing. A name whose search found nothing is not
+  searched again later in the run, and the waits of all searches together are at most one minute.
+  When every failed step made its object this way, the result says so: check those objects in
+  Teams, nothing is left to run.
+- Two objects of the package with one name (such as two "After Hours Schedule") are both created.
+  When an earlier run made only one of them, the next run creates the other: the name is held by
+  the import itself.
+- A resource account that is no auto attendant's or call queue's own account is created too: the
+  caller-ID account of a queue, and an auto attendant or call queue account that serves nothing.
+  The caller ID is set after the queue exists, in its own step, so a caller ID that Teams does not
+  take yet fails only that step. Such an account never blocks the import: when it cannot be
+  created it is left out with the point `accountLeftOut`, and its queue is created without that
+  caller ID. Accounts of other applications are left out with the same point. The own accounts
+  get the free licenses first, then the caller-ID accounts.
 - New resource accounts take a while to be visible: a step that fails with "does not exist", "not found"
   or "invalid usage location" is tried again for up to two minutes. Any other error fails the step
   at once. A group member that is there already counts as added.
@@ -360,7 +369,7 @@ Open points of the comparison:
 | `attendantCycle` | Auto attendants send calls to each other; the call that closes the circle is left out. |
 | `callbackOff` | The callback of a call queue stays off: its e-mail group is not created. |
 | `licenseMissing` | No free license for a resource account. Assign it by hand. |
-| `unusedAccountLeftOut` | A resource account that serves nothing is not created; the detail names why (for example `domainMissing`). |
+| `accountLeftOut` | A caller-ID account, an account that serves nothing or one of another application is not created. The detail is the reason and its value, for example `domainMissing:contoso.com` or `otherApplication:<application ID>`. |
 | `createdEarlier` | An earlier run created the object under the name in the point. It is used under that name. |
 | `nameTaken`, `accountTaken`, `accountInUse`, `domainMissing`, `groupAmbiguous`, `groupNotCreatable`, `scheduleType` | Blocked: the import does not run until these are fixed. |
 
@@ -647,6 +656,12 @@ free text, so the server checks these values itself:
 gives `retrievedAtUtc`. Long lists are read in parts with `offset` and `nextOffset`.
 `list_backups` shows every snapshot file of the tenant, so `compare_with_backup` can compare with
 an older state than the newest backup.
+
+The agents of a call queue are the users set on it plus the agents Teams lists for it (Teams fills
+its agent list some time after users are set). A backup written by 3.44.0 or earlier has only
+the agents Teams listed, so a comparison with such a backup can show agents that nobody added. The
+health rule "call queue without agents" counts the same agents: a queue with users set is not
+reported, also when Teams has not listed them yet.
 
 The desktop Tenant Report is not a separate tool. `tenant_details` returns the same data in
 structured form, and the AI client writes the report in the language and layout you ask for.

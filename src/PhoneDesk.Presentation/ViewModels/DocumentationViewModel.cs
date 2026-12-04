@@ -599,31 +599,31 @@ namespace PhoneDesk.ViewModels
 
                 if (line.StartsWith("DOCDATA_AA:"))
                 {
-                    var p = line.Substring(11).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitAutoAttendantRow(line.Substring(11));
                     if (p.Length >= 6)
                         aaList.Add(new AaInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim(), p[5].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_AA_MENU:"))
                 {
-                    var p = line.Substring(16).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitMenuOptionRow(line.Substring(16), aaList.Select(item => item.Name).ToArray());
                     if (p.Length >= 5)
                         menuOptions.Add(new MenuOption(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_AA_CF:"))
                 {
-                    var p = line.Substring(14).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitCallFlowRow(line.Substring(14), aaList.Select(item => item.Name).ToArray());
                     if (p.Length >= 3)
                         callFlows.Add(new CallFlow(p[0].Trim(), p[1].Trim(), p[2].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_AA_CHA:"))
                 {
-                    var p = line.Substring(15).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(15), 4);
                     if (p.Length >= 4)
                         chaList.Add(new ChaInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_AA_OP:"))
                 {
-                    var p = line.Substring(14).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(14), 3);
                     if (p.Length >= 3)
                         operatorList.Add((p[0].Trim(), p[1].Trim(), p[2].Trim()));
                 }

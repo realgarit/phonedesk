@@ -35,26 +35,27 @@ public sealed class TenantDocumentationSnapshotParser : ITenantDocumentationSnap
             resourceAccounts.Select(item => item.ObjectId),
             "resource-account association");
 
-        var autoAttendants = ParseRows(rawData.AutoAttendants, "DOCDATA_AA:", 6)
+        var autoAttendants = ParseRows(rawData.AutoAttendants, "DOCDATA_AA:", 6, SplitAutoAttendantRow)
             .Select(parts => new AutoAttendantInventorySnapshot(
                 parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]))
             .ToArray();
         string? ResolveAutoAttendant(string name) => ResolveParentIdentity(
             name, autoAttendants, item => item.Name, item => item.Identity);
+        var parentNames = autoAttendants.Select(item => item.Name).ToArray();
         var menuOptions = ParseWithOccurrences(
-            rawData.AutoAttendants, "DOCDATA_AA_MENU:", 5,
+            rawData.AutoAttendants, "DOCDATA_AA_MENU:", 5, payload => SplitMenuOptionRow(payload, parentNames),
             (parts, occurrence) => new AutoAttendantMenuOptionSnapshot(
                 parts[0], ResolveAutoAttendant(parts[0]), parts[1], parts[2], parts[3], parts[4], occurrence));
         var callFlows = ParseWithOccurrences(
-            rawData.AutoAttendants, "DOCDATA_AA_CF:", 3,
+            rawData.AutoAttendants, "DOCDATA_AA_CF:", 3, payload => SplitCallFlowRow(payload, parentNames),
             (parts, occurrence) => new AutoAttendantCallFlowSnapshot(
                 parts[0], ResolveAutoAttendant(parts[0]), parts[1], parts[2], occurrence));
         var scheduleAssociations = ParseWithOccurrences(
-            rawData.AutoAttendants, "DOCDATA_AA_CHA:", 4,
+            rawData.AutoAttendants, "DOCDATA_AA_CHA:", 4, NameFirst(4),
             (parts, occurrence) => new AutoAttendantScheduleAssociationSnapshot(
                 parts[0], ResolveAutoAttendant(parts[0]), parts[1], parts[2], parts[3], occurrence));
         var operators = ParseWithOccurrences(
-            rawData.AutoAttendants, "DOCDATA_AA_OP:", 3,
+            rawData.AutoAttendants, "DOCDATA_AA_OP:", 3, NameFirst(3),
             (parts, occurrence) => new AutoAttendantOperatorSnapshot(
                 parts[0], ResolveAutoAttendant(parts[0]), parts[1], parts[2], occurrence));
         var autoAttendantNames = autoAttendants.Select(item => item.Name).ToArray();
@@ -230,6 +231,116 @@ public sealed class TenantDocumentationSnapshotParser : ITenantDocumentationSnap
         }
 
         return fields;
+    }
+
+    /// <summary>
+    /// Splits an auto attendant row, "name|identity|language|time zone|voice|default call flow
+    /// name". Both names can hold a '|': the identity is a GUID, so the first GUID field marks where
+    /// the name ends, and the call flow name is everything after the voice. A row without a GUID is
+    /// split as a row whose name is the only field that can hold a '|'.
+    /// </summary>
+    public static string[] SplitAutoAttendantRow(string payload)
+    {
+        var raw = (payload ?? string.Empty).Split('|');
+        if (raw.Length <= 6)
+        {
+            return raw.Select(value => value.Trim()).ToArray();
+        }
+
+        for (var index = 1; index + 4 < raw.Length; index++)
+        {
+            if (Guid.TryParse(raw[index].Trim(), out _))
+            {
+                return new[]
+                {
+                    string.Join('|', raw[..index]).Trim(),
+                    raw[index].Trim(),
+                    raw[index + 1].Trim(),
+                    raw[index + 2].Trim(),
+                    raw[index + 3].Trim(),
+                    string.Join('|', raw[(index + 4)..]).Trim()
+                };
+            }
+        }
+
+        return SplitNameFirst(payload ?? string.Empty, 6);
+    }
+
+    /// <summary>
+    /// Splits a menu option row, "auto attendant name|call flow name|key|action|target". The two
+    /// names can hold a '|': the auto attendant name is the longest name of
+    /// <paramref name="autoAttendantNames"/> the row starts with, and the last three fields cannot
+    /// hold one, so the call flow name is what lies between.
+    /// </summary>
+    public static string[] SplitMenuOptionRow(string payload, IReadOnlyCollection<string> autoAttendantNames)
+    {
+        var raw = (payload ?? string.Empty).Split('|');
+        if (raw.Length <= 5)
+        {
+            return raw.Select(value => value.Trim()).ToArray();
+        }
+
+        var parent = ParentSegments(raw, autoAttendantNames, raw.Length - 4);
+        return new[]
+        {
+            string.Join('|', raw[..parent]).Trim(),
+            string.Join('|', raw[parent..^3]).Trim(),
+            raw[^3].Trim(),
+            raw[^2].Trim(),
+            raw[^1].Trim()
+        };
+    }
+
+    /// <summary>
+    /// Splits a call flow row, "auto attendant name|call flow name|menu name". All three can hold a
+    /// '|'. The auto attendant name is the longest name of <paramref name="autoAttendantNames"/> the
+    /// row starts with. Of the rest, a call flow and menu of the same name (as PhoneDesk names them)
+    /// are split in the middle; otherwise the menu name is the last field.
+    /// </summary>
+    public static string[] SplitCallFlowRow(string payload, IReadOnlyCollection<string> autoAttendantNames)
+    {
+        var raw = (payload ?? string.Empty).Split('|');
+        if (raw.Length <= 3)
+        {
+            return raw.Select(value => value.Trim()).ToArray();
+        }
+
+        var parent = ParentSegments(raw, autoAttendantNames, raw.Length - 2);
+        var rest = raw[parent..];
+        var split = rest.Length - 1;
+        if (rest.Length % 2 == 0)
+        {
+            var half = rest.Length / 2;
+            if (string.Equals(string.Join('|', rest[..half]).Trim(), string.Join('|', rest[half..]).Trim(), StringComparison.Ordinal))
+            {
+                split = half;
+            }
+        }
+
+        return new[]
+        {
+            string.Join('|', raw[..parent]).Trim(),
+            string.Join('|', rest[..split]).Trim(),
+            string.Join('|', rest[split..]).Trim()
+        };
+    }
+
+    /// <summary>
+    /// The number of leading segments that form the longest of <paramref name="names"/>, at most
+    /// <paramref name="maximum"/>; one when none matches.
+    /// </summary>
+    private static int ParentSegments(string[] raw, IReadOnlyCollection<string> names, int maximum)
+    {
+        for (var count = Math.Min(maximum, raw.Length); count > 1; count--)
+        {
+            var candidate = string.Join('|', raw[..count]).Trim();
+            if (names.Contains(candidate, StringComparer.Ordinal))
+            {
+                return count;
+            }
+        }
+
+        return 1;
     }
 
     private static IReadOnlyList<string[]> ParseRows(string raw, string prefix, int minimumFields, Func<string, string[]>? split = null)

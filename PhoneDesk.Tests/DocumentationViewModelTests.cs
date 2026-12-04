@@ -331,6 +331,42 @@ namespace PhoneDesk.Tests
         }
 
         [Fact]
+        public async Task ExportDocumentationAsync_KeepsAPipeInNamesInsideTheName()
+        {
+            // Display names such as "Anna Muster | Contoso" moved every later field one place.
+            var harness = new ViewModelTestHarness();
+            var vm = CreateViewModel(harness, CreateDocBuilderMock());
+            void Returns(string command, string output) => harness.PowerShellContextService
+                .Setup(p => p.ExecuteCommandWithDetailsAsync(
+                    command, It.IsAny<Dictionary<string, string>?>(), It.IsAny<IProgress<PowerShellProgress>?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PowerShellExecutionResult { Output = output });
+            Returns("Get-TenantInfo", "DOCDATA_TENANT:Contoso | Schweiz|tenant-id-1|CH|de-DE");
+            Returns("Get-ResourceAccounts", "DOCDATA_RA_START\nDOCDATA_RA:Reception | Zurich|ra1@contoso.com|obj-1|ce933385-9390-45d1-9512-c8d228074e07|+41123456789\nDOCDATA_RA_END");
+            Returns("Get-AutoAttendants",
+                "DOCDATA_AA_START\n" +
+                "DOCDATA_AA:Main | Zurich|a1000000-0000-4000-8000-000000000001|de-CH|W. Europe Standard Time|Female|Main | Zurich Flow\n" +
+                "DOCDATA_AA_END");
+            Returns("Get-CallQueues",
+                "DOCDATA_CQ_START\n" +
+                "DOCDATA_CQ:Support | Zurich|cq-1|LongestIdle|20|it-IT|1|30|30|Disconnect|Disconnect\n" +
+                "DOCDATA_CQ_AGENT:Support | Zurich|0b1c2d3e-0000-4000-8000-000000000001|True|Ada Lovelace | Contoso|ada@contoso.example\n" +
+                "DOCDATA_CQ_END");
+            Returns("Get-Schedules", "");
+            Returns("Get-PhoneNumbers", "");
+            Returns("Get-VoiceUsers", "");
+
+            await vm.ExportDocumentationCommand.ExecuteAsync(null);
+
+            Assert.Contains("Contoso | Schweiz", vm.DocumentationOutput);
+            Assert.Contains("Reception | Zurich", vm.DocumentationOutput);
+            Assert.Contains("Main | Zurich", vm.DocumentationOutput);
+            Assert.Contains("de-CH", vm.DocumentationOutput);
+            Assert.Contains("Main | Zurich Flow", vm.DocumentationOutput);
+            Assert.Contains("it-IT", vm.DocumentationOutput);
+            Assert.Contains("Ada Lovelace | Contoso (ada@contoso.example)", vm.DocumentationOutput);
+        }
+
+        [Fact]
         public async Task ExportDocumentationIncludesLatestHealthFindingsForSameTenant()
         {
             var harness = new ViewModelTestHarness();

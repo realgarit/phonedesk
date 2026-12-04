@@ -129,7 +129,12 @@ public static class SimulatedMigrationTarget
     /// members are not read back) and <c>$global:simSwitchTenantAfterAttendant</c> (both connections move
     /// to another tenant after the first auto attendant), <c>$global:simGraphElsewhereOnce</c> (the next
     /// Graph context is of another tenant), <c>$global:simFailUpdate</c> (the next
-    /// Set-CsCallQueue fails once). A <see cref="CancellationTokenSource"/> in
+    /// Set-CsCallQueue fails once), <c>$global:simFailQueueAfterCreate</c> and
+    /// <c>$global:simFailScheduleAfterCreate</c> (the name of a call queue or schedule that is created
+    /// and then throws), <c>$global:simNoIdAttendant</c> (the name of an auto attendant whose create
+    /// answers without an ID), <c>$global:simTwinAttendant</c> (the name of an auto attendant whose
+    /// create makes two objects of the name and then throws) and <c>$global:simFailSetAttendant</c>
+    /// (the next Set-CsAutoAttendant fails once). A <see cref="CancellationTokenSource"/> in
     /// <c>Process["Cancel"]</c> is cancelled when the first auto attendant is created.
     /// </summary>
     public static string Tenant { get; } = """
@@ -286,6 +291,7 @@ public static class SimulatedMigrationTarget
             if ($FixedSchedule) { $pdParts += "fixed=$($DateTimeRanges -join ',')" }
             $global:simSchedules += @([pscustomobject]@{ Id = $pdId; Name = $Name; Detail = ($pdParts -join '|') })
             $global:simNames[$pdId] = $Name
+            if ($Name -eq $global:simFailScheduleAfterCreate) { throw "Simulated failure after the schedule $Name was made." }
             [pscustomobject]@{ Id = $pdId; Name = $Name }
         }
 
@@ -361,6 +367,13 @@ public static class SimulatedMigrationTarget
             if ($AuthorizedUsers) { $pdParts += 'authorized=' + (Get-SimName $AuthorizedUsers) }
             $global:simAttendants += @([pscustomobject]@{ Identity = $pdId; Name = $Name; Detail = ($pdParts -join ' | '); UserNameExtension = 'None' })
             $global:simNames[$pdId] = $Name
+            if ($Name -eq $global:simTwinAttendant) {
+                $pdTwin = & $global:simNewId '7b'
+                $global:simAttendants += @([pscustomobject]@{ Identity = $pdTwin; Name = $Name; Detail = 'twin'; UserNameExtension = 'None' })
+                $global:simNames[$pdTwin] = $Name
+                throw "Simulated failure after two auto attendants $Name were made."
+            }
+            if ($Name -eq $global:simNoIdAttendant) { return $null }
             # MicrosoftTeams 8.1.0 passes -UserNameExtension on to the inner Get-CsAutoAttendantStatus,
             # which does not know it: the auto attendant exists and the call still fails.
             if ($PSBoundParameters.ContainsKey('UserNameExtension') -or $Name -eq $global:simFailAttendantAfterCreate) {
@@ -371,6 +384,7 @@ public static class SimulatedMigrationTarget
             [pscustomobject]@{ Identity = $pdId; Name = $Name }
         }
         function global:Set-CsAutoAttendant { [CmdletBinding()] param($Instance)
+            if ($global:simFailSetAttendant) { $global:simFailSetAttendant = $false; throw 'Simulated failure: the service is not available.' }
             $pdStored = @($global:simAttendants | Where-Object { $_.Identity -eq $Instance.Identity })
             if ($pdStored.Count -eq 0) { throw "The auto attendant $($Instance.Identity) does not exist." }
             $pdStored[0].UserNameExtension = [string]$Instance.UserNameExtension
@@ -418,6 +432,7 @@ public static class SimulatedMigrationTarget
             foreach ($pdKey in $PSBoundParameters.Keys) { if ($pdKey -notin 'Name', 'ErrorAction') { $pdSettings[$pdKey] = $PSBoundParameters[$pdKey] } }
             $global:simQueues += @([pscustomobject]@{ Identity = $pdId; Name = $Name; Settings = $pdSettings })
             $global:simNames[$pdId] = $Name
+            if ($Name -eq $global:simFailQueueAfterCreate) { throw "Simulated failure after the call queue $Name was made." }
             [pscustomobject]@{ Identity = $pdId; Name = $Name }
         }
         """

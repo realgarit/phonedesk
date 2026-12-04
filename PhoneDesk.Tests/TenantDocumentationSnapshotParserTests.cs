@@ -152,6 +152,71 @@ public sealed class TenantDocumentationSnapshotParserTests
         Assert.Equal(("schedule-1", "Monday"), (Assert.Single(snapshot.ScheduleWeeklyRanges).ScheduleId, snapshot.ScheduleWeeklyRanges[0].Day));
     }
 
+    [Fact]
+    public void ParseKeepsAPipeInTheNamesOfAutoAttendantsAndTheirRows()
+    {
+        // Two auto attendants "Main | Contoso" and "Night | Contoso" both got the identity "Contoso",
+        // and the full backup stopped as a duplicate.
+        const string main = "a1000000-0000-4000-8000-000000000001";
+        const string night = "a2000000-0000-4000-8000-000000000002";
+        var raw = CreateRawData() with
+        {
+            AutoAttendants =
+                "DOCDATA_AA_START\n" +
+                $"DOCDATA_AA: Main | Contoso|{main}|de-CH|W. Europe Standard Time|Female|Main | Contoso Default\n" +
+                $"DOCDATA_AA_MENU: Main | Contoso|DefaultCallFlow|1|TransferCallToTarget|cq-1\n" +
+                $"DOCDATA_AA_CF: Main | Contoso|Holidays | 2027|Holidays | 2027\n" +
+                $"DOCDATA_AA_MENU: Main | Contoso|Holidays | 2027|Automatic|DisconnectCall|\n" +
+                $"DOCDATA_AA_CHA: Main | Contoso|Holiday|schedule-1|flow-1\n" +
+                $"DOCDATA_AA_OP: Main | Contoso|User|ben@contoso.example\n" +
+                $"DOCDATA_AA: Night | Contoso|{night}|en-US|UTC|Male|Night\n" +
+                "DOCDATA_AA_END"
+        };
+
+        var snapshot = _parser.Parse(raw);
+
+        Assert.Equal(
+            new[] { ("Main | Contoso", main, "de-CH", "Main | Contoso Default"), ("Night | Contoso", night, "en-US", "Night") },
+            snapshot.AutoAttendants.Select(item => (item.Name, item.Identity, item.Language, item.DefaultFlow)));
+        Assert.Equal(
+            new[] { ("DefaultCallFlow", "1", "cq-1"), ("Holidays | 2027", "Automatic", "") },
+            snapshot.AutoAttendantMenuOptions.Select(item => (item.FlowName, item.Key, item.TargetId)));
+        Assert.All(snapshot.AutoAttendantMenuOptions, item => Assert.Equal(main, item.AutoAttendantIdentity));
+        var flow = Assert.Single(snapshot.AutoAttendantCallFlows);
+        Assert.Equal((main, "Holidays | 2027", "Holidays | 2027"), (flow.AutoAttendantIdentity, flow.FlowName, flow.MenuName));
+        Assert.Equal((main, "schedule-1"), (Assert.Single(snapshot.AutoAttendantScheduleAssociations).AutoAttendantIdentity, snapshot.AutoAttendantScheduleAssociations[0].ScheduleId));
+        Assert.Equal((main, "ben@contoso.example"), (Assert.Single(snapshot.AutoAttendantOperators).AutoAttendantIdentity, snapshot.AutoAttendantOperators[0].TargetId));
+    }
+
+    [Theory]
+    [InlineData("Night | Zurich|Closed | weekend|Closed menu", "Closed | weekend", "Closed menu")]
+    [InlineData("Night | Zurich|Closed | weekend|Closed | weekend", "Closed | weekend", "Closed | weekend")]
+    [InlineData("Night | Zurich|Closed|Menu", "Closed", "Menu")]
+    public void SplitCallFlowRowKeepsTheMenuNameLast_UnlessBothNamesAreTheSame(string payload, string flow, string menu)
+    {
+        var fields = TenantDocumentationSnapshotParser.SplitCallFlowRow(payload, new[] { "Night | Zurich" });
+
+        Assert.Equal(new[] { "Night | Zurich", flow, menu }, fields);
+    }
+
+    [Theory]
+    [InlineData("Support | Zurich|0b1c2d3e-0000-4000-8000-000000000001|False|0b1c2d3e-0000-4000-8000-000000000001|", "Support | Zurich", "0b1c2d3e-0000-4000-8000-000000000001", "")]
+    [InlineData("Support|agent-1|True", "Support", "agent-1", null)]
+    [InlineData("Support | Zurich|agent-1|True|Ada|ada@contoso.example", "Support", " Zurich", null)]
+    public void SplitAgentRowHandlesAnUnresolvedAgentTheOlderFormAndARowWithoutAMark(string payload, string queue, string agent, string? upn)
+    {
+        var fields = TenantDocumentationSnapshotParser.SplitAgentRow(payload);
+
+        // An unresolved agent has its object ID as its name and no sign-in name. The three-field form and a
+        // row whose agent is not a GUID followed by True or False are split at every '|'.
+        Assert.Equal(queue, fields[0]);
+        Assert.Equal(agent.Trim(), fields[1]);
+        if (upn is not null)
+        {
+            Assert.Equal(upn, fields[^1]);
+        }
+    }
+
     internal static TenantDocumentationRawData CreateRawData()
         => new(
             "DOCDATA_TENANT: Contoso|tenant-1|CH|de-CH\nSUCCESS: Tenant info exported",

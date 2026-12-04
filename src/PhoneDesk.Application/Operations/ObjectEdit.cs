@@ -726,7 +726,7 @@ public static class ObjectEdit
             }
             $pdLocked = [ordered]@{}
             $pdNotes = @()
-            if ($pdQ.WelcomeMusicAudioFileId) {
+            if ($pdQ.WelcomeMusicResourceId) {
                 $pdLocked['greetingText'] = 'The greeting is an audio file. Replace it in the Teams admin center.'
             }
             $pdDocument = [ordered]@{ id = [string]$pdQ.Identity; name = [string]$pdQ.Name; values = $pdValues; locked = $pdLocked; notes = @($pdNotes) }

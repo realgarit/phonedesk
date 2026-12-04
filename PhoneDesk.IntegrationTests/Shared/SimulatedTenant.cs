@@ -396,7 +396,7 @@ public static class SimulatedTenant
     public const string Teams = """
         $global:pdFakeQueue = [pscustomobject]@{
             Identity = 'aaaaaaaa-1111-2222-3333-444444444444'; Name = 'Support CQ'; RoutingMethod = 'Attendant'; AgentAlertTime = 30; LanguageId = 'de-DE'
-            WelcomeTextToSpeechPrompt = 'Willkommen'; WelcomeMusicAudioFileId = $null; AllowOptOut = $true; PresenceBasedRouting = $false; ConferenceMode = $true
+            WelcomeTextToSpeechPrompt = 'Willkommen'; WelcomeMusicResourceId = $null; AllowOptOut = $true; PresenceBasedRouting = $false; ConferenceMode = $true
             DistributionLists = @('dddddddd-1111-2222-3333-444444444444'); OverflowThreshold = 50; OverflowAction = 'DisconnectWithBusy'; OverflowActionTarget = $null
             TimeoutThreshold = 1200; TimeoutAction = 'Disconnect'; TimeoutActionTarget = $null
         }

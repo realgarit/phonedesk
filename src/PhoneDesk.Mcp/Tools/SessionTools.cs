@@ -11,21 +11,24 @@ internal sealed class SessionTools
     private readonly TenantGateway _tenant;
     private readonly PhoneDesk.Services.Interfaces.IBundledModuleVersionService _moduleVersions;
     private readonly TenantAccessMode _mode;
+    private readonly MigrationExportState _migrationExport;
 
     public SessionTools(
         TenantConnectionService connection,
         TenantGateway tenant,
         PhoneDesk.Services.Interfaces.IBundledModuleVersionService moduleVersions,
-        TenantAccessMode mode)
+        TenantAccessMode mode,
+        MigrationExportState migrationExport)
     {
         _mode = mode;
+        _migrationExport = migrationExport;
         _connection = connection;
         _tenant = tenant;
         _moduleVersions = moduleVersions;
     }
 
     [McpServerTool(Name = "session_status", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("Shows whether the PowerShell modules were checked, whether Microsoft Teams and Microsoft Graph are connected, which tenant is connected, whether this server can change a tenant (mode: readWrite) or only reads one (mode: readOnly), and the versions of the server and of the bundled Microsoft Teams and Microsoft Graph PowerShell modules. Start here.")]
+    [Description("Shows whether the PowerShell modules were checked, whether Microsoft Teams and Microsoft Graph are connected, which tenant is connected, whether this server can change a tenant (mode: readWrite) or only reads one (mode: readOnly), the versions of the server and of the bundled Microsoft Teams and Microsoft Graph PowerShell modules, and the state of the last migration export (running, written with its folder, or failed with its error). Start here.")]
     public string SessionStatus() => McpJson.Run(() =>
     {
         // The status values stay at the top level; the versions are added beside them.
@@ -45,6 +48,7 @@ internal sealed class SessionTools
             teamsSignInOpen = _connection.TeamsSignInOpen,
             graphSignInOpen = _connection.GraphSignInOpen
         }, McpJson.Options);
+        status["migrationExport"] = System.Text.Json.JsonSerializer.SerializeToNode(_migrationExport.Describe(), McpJson.Options);
         status["versions"] = System.Text.Json.JsonSerializer.SerializeToNode(new
         {
             server = ServerVersion.Text,

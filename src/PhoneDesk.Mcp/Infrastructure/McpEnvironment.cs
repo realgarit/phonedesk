@@ -27,10 +27,11 @@ internal sealed class McpEnvironment
     {
         // A read-only server has its own folder: its backups, reports and audit log belong to the
         // other tenant, and it must not load the configuration or the profile of the server that changes.
+        // With a data folder set, it uses a subfolder of it: both servers can have the same setting.
         DataDirectory = string.IsNullOrWhiteSpace(dataDirectory)
             ? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoneDesk", readOnly ? "mcp-read-only" : "mcp")
-            : dataDirectory;
+            : readOnly ? Path.Combine(dataDirectory, "read-only") : dataDirectory;
         SkipBackup = skipBackup;
         AllowDeleteExisting = allowDeleteExisting;
         ReadOnly = readOnly;

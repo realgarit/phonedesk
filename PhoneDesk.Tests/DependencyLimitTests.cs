@@ -50,6 +50,17 @@ public sealed partial class DependencyLimitTests
             $"{r.Project}: FluentIcons.Avalonia must stay on {FluentIconsVersion} but has '{r.Version}'."));
     }
 
+    [Fact]
+    public void SkiaSharpPackages_StayOnTheVersionAvalonia11Ships()
+    {
+        // The call-flow pictures and Avalonia load one Skia in the shared app folder.
+        var skia = PackageReferences().Where(r => r.Name.StartsWith("SkiaSharp", StringComparison.OrdinalIgnoreCase)).ToArray();
+        Assert.NotEmpty(skia);
+        Assert.All(skia, r => Assert.True(
+            r.Version.StartsWith("2.88.", StringComparison.Ordinal),
+            $"{r.Project}: {r.Name} must stay on 2.88.x (the Skia of Avalonia 11) but has '{r.Version}'."));
+    }
+
     private static IEnumerable<(string Project, string Name, string Version)> PackageReferences()
     {
         var root = FindRepositoryRoot();

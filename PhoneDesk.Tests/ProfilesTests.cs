@@ -165,7 +165,7 @@ namespace PhoneDesk.Tests
 
             await page.SwitchCommand.ExecuteAsync(null);
 
-            Assert.Contains("was made for another profile (Contoso AG)", page.StatusMessage);
+            Assert.Contains("is for another profile (Contoso AG)", page.StatusMessage);
             Assert.Equal(
                 new[] { TenantIdentity.TeamsSignInOfOtherProfile, TenantIdentity.GraphSignInOfOtherProfile },
                 _guard.Problems.Select(problem => problem.Code));

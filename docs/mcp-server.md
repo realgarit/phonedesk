@@ -269,7 +269,6 @@ What a person must decide is in `openPoints`, in the tool result and in the pack
 | `phoneNumberNotCopied` | A resource account has a phone number. A number is never copied. |
 | `externalNumber` | Calls go to an external phone number. Check it for the target tenant. |
 | `userNotFound`, `groupNotFound` | A user or group that an object names does not exist. It is left out. |
-| `groupMembersNotRead` | The members of a group could not be read. |
 | `audioNotDownloaded` | An audio file could not be downloaded. The objects that use it are created without it. |
 | `channelAgents` | A call queue takes its agents from a Teams channel. A voice-enabled channel is not created. |
 | `settingsNotMigrated` | An object has settings that this version does not create again, for example a recording template. |
@@ -419,12 +418,13 @@ In a JSON configuration, add a second entry with the same command and
 
 A read-only server:
 
-- offers only the tools that read (43 of the 89, the sign-in tools included: the `list_*` tools, `tenant_overview`,
+- offers 28 of the 89 tools: the tools that read its tenant (the `list_*` tools, `tenant_overview`,
   `tenant_details`, `tenant_identity`, `holiday_call_handling`, `get_call_queue_settings`,
-  `get_auto_attendant_settings`, `run_health_check`, `backup_tenant`, `export_tenant_report`,
-  `export_migration_package`, the previews and the other reading tools) and the four sign-in tools `connect_teams`,
-  `connect_graph`, `disconnect` and `restart_sign_in`. A tool that changes a tenant, the
-  configuration or a profile is not in its tool list;
+  `get_auto_attendant_settings`, `run_health_check`, `backup_tenant`, `export_tenant_report` and a
+  few others), `export_migration_package`, `session_status`, `check_modules`, `audit_history` and
+  the four sign-in tools `connect_teams`, `connect_graph`, `disconnect` and `restart_sign_in`. A
+  tool that changes a tenant, the configuration or a profile is not in its tool list, nor are the
+  setup previews, templates, profile lists and holiday catalogs;
 - reports `mode: "readOnly"` in `session_status`;
 - makes no plan: a change request is refused before a script is built;
 - checks every script before it reaches PowerShell and runs it only when all its commands are on
@@ -726,7 +726,8 @@ account is not visible to all Microsoft services for some minutes. The result th
 The server keeps its files in `%LOCALAPPDATA%\PhoneDesk\mcp` on Windows
 (`~/.local/share/PhoneDesk/mcp` on Linux, `~/Library/Application Support/PhoneDesk/mcp` on macOS).
 The Microsoft Store install redirects this folder into the package's own data folder.
-A read-only server uses the folder `mcp-read-only` beside it.
+A read-only server uses the folder `mcp-read-only` beside it, or the subfolder `read-only` of the
+folder that `PHONEDESK_MCP_DATA_DIR` names.
 
 | File or folder | Content |
 | --- | --- |

@@ -51,16 +51,6 @@
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
 
-                <Border Grid.Row="1" Classes="sunken" Margin="24,0,24,8" Padding="24" IsVisible="{Binding ShowEmptyState}">
-                    <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <fi:SymbolIcon Symbol="ArrowSwap" FontSize="30" HorizontalAlignment="Center"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Text="{loc:Translate Key=MigrationEmptyTitle}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                        <TextBlock Text="{loc:Translate Key=MigrationEmptyDescription}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="560"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                    </StackPanel>
-                </Border>
-
                 <!-- One scroll area for the whole result: at the smallest window the list of open points must stay reachable. -->
                 <ScrollViewer Grid.Row="1" Name="PackageResult" Margin="24,0,12,8" IsVisible="{Binding HasPackage}"
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -93,8 +83,6 @@
                         <Border Classes="sunken" Padding="16">
                             <StackPanel Spacing="6">
                                 <TextBlock Text="{Binding OpenPointsHeader}" FontWeight="SemiBold"/>
-                                <TextBlock Text="{loc:Translate Key=MigrationOpenPointsHint}" FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                 <TextBlock Text="{loc:Translate Key=MigrationNoOpenPoints}" IsVisible="{Binding ShowNoOpenPoints}"
                                            TextWrapping="Wrap" Margin="0,8,0,0"/>
                                 <ItemsControl Name="OpenPointList" ItemsSource="{Binding OpenPoints}" IsVisible="{Binding HasOpenPoints}" Margin="0,6,0,0">

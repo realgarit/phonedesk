@@ -77,14 +77,12 @@ namespace PhoneDesk.ViewModels
             IsConnected = BothConnected();
         }
 
-        public bool ShowEmptyState => !HasPackage;
         public bool ShowConnectHint => !IsConnected;
         public bool HasOpenPoints => OpenPoints.Count > 0;
         public bool ShowNoOpenPoints => HasPackage && OpenPoints.Count == 0;
 
         partial void OnHasPackageChanged(bool value)
         {
-            OnPropertyChanged(nameof(ShowEmptyState));
             OnPropertyChanged(nameof(ShowNoOpenPoints));
         }
 
@@ -125,12 +123,12 @@ namespace PhoneDesk.ViewModels
             try
             {
                 IsBusy = true;
+                StatusMessage = GetText(UiTextKey.MigrationExportingStatus, "Reading the tenant and writing the package...");
                 var result = await MigrationExport.ExportAsync(
                     (script, operation) => ExecutePowerShellCommandAsync(script, null, operation, allowThrottleRetry: true),
                     parentFolder,
                     DateTimeOffset.UtcNow,
-                    _sessionManager.TenantId,
-                    stage => StatusMessage = StageText(stage));
+                    _sessionManager.TenantId);
                 Show(result);
                 StatusMessage = GetText(
                     UiTextKey.MigrationDoneStatus,
@@ -225,17 +223,6 @@ namespace PhoneDesk.ViewModels
                 Value = value.ToString(System.Globalization.CultureInfo.CurrentCulture)
             });
 
-        private string StageText(MigrationExportStage stage) => stage switch
-        {
-            MigrationExportStage.AutoAttendants => GetText(UiTextKey.MigrationStageAutoAttendants, "Reading the auto attendants..."),
-            MigrationExportStage.CallQueues => GetText(UiTextKey.MigrationStageCallQueues, "Reading the call queues..."),
-            MigrationExportStage.Schedules => GetText(UiTextKey.MigrationStageSchedules, "Reading the schedules..."),
-            MigrationExportStage.ResourceAccounts => GetText(UiTextKey.MigrationStageResourceAccounts, "Reading the resource accounts..."),
-            MigrationExportStage.Directory => GetText(UiTextKey.MigrationStageDirectory, "Reading the users and groups..."),
-            MigrationExportStage.AudioFiles => GetText(UiTextKey.MigrationStageAudioFiles, "Downloading the audio files..."),
-            _ => GetText(UiTextKey.MigrationStageWriting, "Writing the package...")
-        };
-
         private string TypeText(string type) => type switch
         {
             MigrationPackage.AutoAttendantType => GetText(UiTextKey.MigrationObjectAutoAttendant, "Auto attendant"),
@@ -260,13 +247,10 @@ namespace PhoneDesk.ViewModels
                     "Sends calls to the phone number {detail}. Check that the number is right for the target tenant.", detail),
                 MigrationPackage.UserNotFound => GetText(
                     UiTextKey.MigrationPointUserNotFound,
-                    "Names the user {detail}. This user does not exist or could not be read, and is left out.", detail),
+                    "Names the user {detail}. This user does not exist and is left out.", detail),
                 MigrationPackage.GroupNotFound => GetText(
                     UiTextKey.MigrationPointGroupNotFound,
-                    "Names the group {detail}. This group does not exist or could not be read, and is left out.", detail),
-                MigrationPackage.GroupMembersNotRead => GetText(
-                    UiTextKey.MigrationPointGroupMembersNotRead,
-                    "The members could not be read ({detail}).", detail),
+                    "Names the group {detail}. This group does not exist and is left out.", detail),
                 MigrationPackage.AudioNotDownloaded => GetText(
                     UiTextKey.MigrationPointAudioNotDownloaded,
                     "Could not be downloaded ({detail}). The objects that use it are created without this audio.", detail),

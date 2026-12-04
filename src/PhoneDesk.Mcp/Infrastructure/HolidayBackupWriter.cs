@@ -62,7 +62,10 @@ internal sealed class HolidayBackupWriter
         {
             var state = await _reader.ReadAsync(null, includeAutoAttendants: false, checkAuthorizedUsers: false, token);
             var result = HolidayBackup.Create(state, Array.Empty<string>(), state.Schedules.Select(schedule => schedule.Id), _time.GetUtcNow());
-            var file = new FileHolidayBackupStore(_environment.BackupDirectory(_tenant.TenantId)).Write(result.Document);
+            // Its own file name: holiday_change_table takes the newest holiday backup as the "before" of
+            // the auto attendants, and this file holds none.
+            var file = new FileHolidayBackupStore(_environment.BackupDirectory(_tenant.TenantId), FileHolidayBackupStore.ScheduleListPrefix)
+                .Write(result.Document);
             schedulesBefore(state.Schedules.Select(schedule => schedule.Name).ToList());
             return new ScopedBackupInfo(file, 0, result.Document.Schedules.Count, 0, 0);
         };

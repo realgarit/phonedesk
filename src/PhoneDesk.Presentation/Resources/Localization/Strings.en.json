@@ -1331,6 +1331,7 @@
   "HolidayManagerPreviewRenameChange": "{old} becomes {new}",
   "HolidayManagerPreviewRenameSame": "{value} (no change)",
   "HolidayManagerPreviewRenameSkipped": "{name}: not renamed. {details}",
+  "HolidayManagerPreviewWarning": "Check first: {value}",
   "HolidayManagerPreviewMenuName": "Menu name: {value}.",
   "PlanTenantCheckAction": "Check tenant",
   "PlanTenantCheckTooltip": "Reads the tenant: which names and accounts exist already, whether enough licenses are free, and whether the phone number is free. Changes nothing.",

@@ -1331,6 +1331,7 @@
   "HolidayManagerPreviewRenameChange": "{old} wird zu {new}",
   "HolidayManagerPreviewRenameSame": "{value} (keine Änderung)",
   "HolidayManagerPreviewRenameSkipped": "{name}: nicht umbenannt. {details}",
+  "HolidayManagerPreviewWarning": "Zuerst prüfen: {value}",
   "HolidayManagerPreviewMenuName": "Menüname: {value}.",
   "PlanTenantCheckAction": "Mandant prüfen",
   "PlanTenantCheckTooltip": "Liest den Mandanten: welche Namen und Konten bereits vorhanden sind, ob genügend Lizenzen frei sind und ob die Telefonnummer frei ist. Ändert nichts.",

@@ -131,6 +131,12 @@ public sealed class RenameAssessment
 
     public IReadOnlyList<HolidayBlocker> Blockers { get; init; } = Array.Empty<HolidayBlocker>();
 
+    /// <summary>
+    /// What can make the change fail or leave two things with one name. A warning does not stop
+    /// the change: the operator sees it in the preview and decides.
+    /// </summary>
+    public IReadOnlyList<HolidayBlocker> Warnings { get; init; } = Array.Empty<HolidayBlocker>();
+
     /// <summary>The call flows that get another name. Only these auto attendants are saved.</summary>
     public IReadOnlyList<CallFlowRename> ToSave => CallFlows.Where(flow => flow.Changes).ToList();
 
@@ -509,8 +515,45 @@ public static class HolidayScheduleOperations
             NewScheduleName = newName,
             RenamesSchedule = renamesSchedule,
             CallFlows = flows,
-            Blockers = blockers
+            Blockers = blockers,
+            Warnings = RenameWarnings(state, flows)
         };
+    }
+
+    private static List<HolidayBlocker> RenameWarnings(HolidayCallHandlingState state, IReadOnlyList<CallFlowRename> flows)
+    {
+        var warnings = new List<HolidayBlocker>();
+        foreach (var flow in flows.Where(flow => flow.Changes))
+        {
+            var attendant = state.FindAutoAttendant(flow.AutoAttendantId);
+
+            // Teams does not ask for one name per call flow, but two call flows with one name
+            // cannot be told apart in PowerShell and in reports.
+            if (flow.RenamesCallFlow && attendant is not null && attendant.CallFlows.Any(other =>
+                    !HolidayCallHandling.SameId(other.Id, flow.CallFlowId) &&
+                    string.Equals(other.Name.Trim(), flow.NewCallFlowName, StringComparison.OrdinalIgnoreCase)))
+            {
+                warnings.Add(new("callFlowNameInUse",
+                    $"{flow.AutoAttendantName}: another call flow of this auto attendant is named '{flow.NewCallFlowName}' already. After the change two call flows have this name."));
+            }
+
+            // Teams refuses to save an auto attendant that lists an authorized user that no longer
+            // exists, with every change, so also with a new name.
+            var missing = state.MissingAuthorizedUsers
+                .Where(user => HolidayCallHandling.SameId(user.AutoAttendantId, flow.AutoAttendantId))
+                .Select(user => user.UserId)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (missing.Count > 0)
+            {
+                warnings.Add(new("missingAuthorizedUsers",
+                    $"{flow.AutoAttendantName}: {missing.Count} authorized user(s) no longer exist ({string.Join(", ", missing)}). " +
+                    "Teams can refuse to save this auto attendant until they are taken off, and its names then stay as they are."));
+            }
+        }
+
+        return warnings;
     }
 
     /// <summary>

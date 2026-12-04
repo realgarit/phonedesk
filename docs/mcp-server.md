@@ -146,7 +146,12 @@ Rules that hold for all five:
   only. A name that another schedule has is refused. A call flow that a second schedule of the
   auto attendant uses keeps its names. The script saves the auto attendants first and the
   schedule last: when one auto attendant fails, the schedule keeps its name and the same call
-  can run again.
+  can run again. A second run does not change a name the first run set: a name follows the
+  schedule only while it still holds the old schedule name, or a number that only the old
+  schedule name has. The preview holds `warnings` that do not stop the change: an auto attendant
+  with an authorized user that no longer exists (Teams can refuse to save it), and a call flow
+  name that another call flow of the same auto attendant has already. A short year is not
+  followed: `2026/27` becomes `2027/27`; give `callFlowName` for such a name.
 
 ### Customer profiles
 
@@ -381,9 +386,13 @@ call queue without agents. A holiday change then no longer stops:
   that the full backup failed and why (`fullBackup`), and that the rest of the tenant is not in it.
 - When that backup misses an object the change touches, nothing runs.
 - `create_holiday_schedule` runs too: a new schedule changes no object that exists, so the list
-  of the schedules the tenant holds is written as the backup. The same list proves that the
-  schedule is new, so it is recorded as created by the server. The tool also reads the schedules
-  before the plan and creates nothing when one has the name already (`alreadyExists`).
+  of the schedules the tenant holds is written as the backup, as `phonedesk-schedule-list-*.json`
+  (not as a holiday backup: it holds no auto attendant, so `holiday_change_table` does not take
+  it as its "before"). The same list proves that the schedule is new, so it is recorded as
+  created by the server. The tool also reads the schedules before the plan and creates nothing
+  when one has the name already (`alreadyExists`). It compares and records the name as the
+  script writes it: the script takes `&`, `;`, `|`, `<`, `>`, `"`, `$` and the backtick out of
+  the configured name and doubles an apostrophe.
 - Other changes (creating other objects, deleting them) still need the full backup.
 - Two warnings of the Teams module do not stop the full backup, because they say nothing about a
   partial read: the call queue `ConferenceMode` note, and "No Distribution Lists or Users added

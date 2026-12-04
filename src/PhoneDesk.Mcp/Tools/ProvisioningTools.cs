@@ -293,7 +293,15 @@ internal sealed class ProvisioningTools
                     "The configuration has no holiday entries. Fill them with swiss_holidays_apply, or set holidayTemplate.series with configuration_update first.");
             }
 
-            var name = Pick(null, variables.HolidayName, "holiday schedule name");
+            var configuredName = Pick(null, variables.HolidayName, "holiday schedule name");
+
+            // The name as the script writes it: the script takes characters such as & and ; out of
+            // the configured name. The tenant is searched for this name, and the ledger records it.
+            var name = _commands.GetEffectiveObjectName(configuredName).Trim();
+            if (name.Length == 0)
+            {
+                throw new ArgumentException($"The holiday schedule name '{configuredName}' holds no character a schedule name can have.");
+            }
 
             // The script does not look for a schedule with this name: a second run would make a second one.
             var existing = (await _holidays.ReadAsync(null, includeAutoAttendants: false, checkAuthorizedUsers: false, cancellationToken)).Schedules
@@ -319,7 +327,7 @@ internal sealed class ProvisioningTools
             IReadOnlyCollection<string>? schedulesBefore = null;
             return await _changes.PlanOrApplyAsync(
                 new ChangeRequest(operation, name,
-                    _commands.GetCreateHolidaySeriesFromEntriesCommand(name, variables.HolidaySeries),
+                    _commands.GetCreateHolidaySeriesFromEntriesCommand(configuredName, variables.HolidaySeries),
                     $"Create holiday schedule '{name}' with {variables.HolidaySeries.Count} date(s).")
                 {
                     // A new schedule touches no object that exists. When the full tenant backup cannot be

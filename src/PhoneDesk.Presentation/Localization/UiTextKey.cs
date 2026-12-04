@@ -1335,6 +1335,7 @@ public enum UiTextKey
     HolidayManagerPreviewRenameChange,
     HolidayManagerPreviewRenameSame,
     HolidayManagerPreviewRenameSkipped,
+    HolidayManagerPreviewWarning,
     HolidayManagerPreviewMenuName,
     PlanTenantCheckAction,
     PlanTenantCheckTooltip,

@@ -4,6 +4,7 @@ using System.Text.Json;
 using PhoneDesk.Mcp;
 using PhoneDesk.Mcp.Tools;
 using PhoneDesk.Operations;
+using PhoneDesk.Services;
 using PhoneDesk.Services.Interfaces;
 
 namespace PhoneDesk.IntegrationTests.Mcp;
@@ -186,8 +187,27 @@ public sealed class McpHolidayCallHandlingTests
     [InlineData("Feiertage 2027", "Feiertage", "Feiertage 2027", "Feiertage 2027")]
     [InlineData("Feiertage", "Feiertage", "Feiertage 2027", "Feiertage 2027")]
     [InlineData("Feiertage 2026", "Feiertage 2026", "Feiertage 2026", "Feiertage 2026")]
+    // Two years in the schedule name: both follow in one pass, and a second run changes nothing.
+    [InlineData("Ferien 2026/2027", "X 2026-2027", "X 2027-2028", "Ferien 2027/2028")]
+    [InlineData("Ferien 2027/2028", "X 2026-2027", "X 2027-2028", "Ferien 2027/2028")]
+    // The new schedule name is part of the old one, or differs by case only.
+    [InlineData("x-2026-copy", "x-2026-copy", "x-2026", "x-2026")]
+    [InlineData("x-2026-copy Menu", "x-2026-copy", "x-2026", "x-2026 Menu")]
+    [InlineData("feiertage 2026 Menu", "feiertage 2026", "Feiertage 2026", "Feiertage 2026 Menu")]
+    // Whole words only, and every place.
+    [InlineData("Betriebsfeiertage Menu", "Feiertage", "Holidays", "Betriebsfeiertage Menu")]
+    [InlineData("Feiertage, Menu Feiertage", "Feiertage", "Holidays", "Holidays, Menu Holidays")]
+    [InlineData("Betriebsfeiertage 2026", "Feiertage 2026", "Feiertage 2027", "Betriebsfeiertage 2027")]
+    // The search for a number ignores case by other rules than the list of numbers (Kelvin sign): no error, the name stays.
+    [InlineData("k1 K1", "Plan k1", "Plan k2", "k2 K1")]
     public void InternalNames_FollowTheScheduleNameOrItsYear(string current, string oldSchedule, string newSchedule, string expected)
-        => Assert.Equal(expected, HolidayNames.Follow(current, oldSchedule, newSchedule));
+    {
+        var followed = HolidayNames.Follow(current, oldSchedule, newSchedule);
+
+        Assert.Equal(expected, followed);
+        // The rename runs again after a partial failure: a name that was set stays.
+        Assert.Equal(expected, HolidayNames.Follow(followed, oldSchedule, newSchedule));
+    }
 
     [Fact]
     public async Task Copy_ShowsTheMenuNameOfTheNewCallFlowAndReportsTheNameTeamsHolds()
@@ -723,8 +743,12 @@ public sealed class McpHolidayCallHandlingTests
         Assert.Equal("applied", applied.GetProperty("status").GetString());
         Assert.Contains(script, host.PowerShell.Executed);
         Assert.StartsWith("failed:", applied.GetProperty("fullBackup").GetString());
-        var document = HolidayBackup.Deserialize(await File.ReadAllTextAsync(applied.GetProperty("backupFile").GetString()!, Cancellation));
+        var backupFile = applied.GetProperty("backupFile").GetString()!;
+        var document = HolidayBackup.Deserialize(await File.ReadAllTextAsync(backupFile, Cancellation));
         Assert.Equal("Feiertage 2026", Assert.Single(document.Schedules).Name);
+        // Not a holiday backup by its name: it holds no auto attendant, so the change table must not take it as its "before".
+        Assert.StartsWith(FileHolidayBackupStore.ScheduleListPrefix, Path.GetFileName(backupFile));
+        Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(backupFile)!, FileHolidayBackupStore.HolidayPrefix + "*.json"));
         // The list of schedules before the change proves the schedule is new, so a delete tool accepts it later.
         Assert.True(host.Get<CreatedObjectLedger>().Contains(McpTestHost.TenantId, TenantObjectType.HolidaySchedule, name));
 
@@ -732,6 +756,44 @@ public sealed class McpHolidayCallHandlingTests
         var again = McpTestHost.Parse(await tools.CreateHolidaySchedule(cancellationToken: Cancellation));
         Assert.Equal("alreadyExists", again.GetProperty("status").GetString());
         Assert.Equal(Target, again.GetProperty("schedules")[0].GetProperty("id").GetString());
+        Assert.Single(host.PowerShell.Executed, executed => executed == script);
+    }
+
+    [Fact]
+    public async Task CreateSchedule_FindsAndRecordsTheNameAsTheScriptWritesIt()
+    {
+        // The script takes "&" out of the name, so the tenant holds the name without it.
+        using var host = new McpTestHost(skipBackup: false).Connected().Configured();
+        host.Get<ConfigurationStore>().Patch(new Dictionary<string, JsonElement>
+        {
+            ["holidayTemplate.nameSuffix"] = McpTestHost.Json("R&D 2027"),
+            ["holidayTemplate.series"] = McpTestHost.Json(new[] { new { date = "2027-12-25", name = "Weihnachten" } })
+        });
+        var written = host.Get<IPowerShellCommandService>().GetEffectiveObjectName(host.Get<ConfigurationStore>().Variables.HolidayName);
+        Assert.Contains("&", host.Get<ConfigurationStore>().Variables.HolidayName);
+        Assert.DoesNotContain("&", written);
+        RespondState(host, State([], [], []));
+        var tools = host.Tool<ProvisioningTools>();
+
+        var planned = McpTestHost.Parse(await tools.CreateHolidaySchedule(cancellationToken: Cancellation));
+        var script = planned.GetProperty("script").GetString()!;
+        Assert.Contains($"-Name \"{written}\"", script);
+        host.PowerShell.Respond(script, $"SUCCESS: Holiday series {written} created successfully");
+        host.PowerShell.AfterRun = executed =>
+        {
+            if (executed == script)
+            {
+                RespondState(host, State([], [], [Schedule(Target, written, "2027-12-25T00:00:00", "2027-12-26T00:00:00")]));
+            }
+        };
+        await tools.CreateHolidaySchedule(planned.GetProperty("planId").GetString(), Cancellation);
+
+        // The ledger holds the name the schedule has, so a delete tool finds it.
+        Assert.True(host.Get<CreatedObjectLedger>().Contains(McpTestHost.TenantId, TenantObjectType.HolidaySchedule, written));
+
+        // A retry finds the schedule and creates no second one.
+        var again = McpTestHost.Parse(await tools.CreateHolidaySchedule(cancellationToken: Cancellation));
+        Assert.Equal("alreadyExists", again.GetProperty("status").GetString());
         Assert.Single(host.PowerShell.Executed, executed => executed == script);
     }
 

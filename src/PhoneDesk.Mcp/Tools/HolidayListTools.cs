@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
 using PhoneDesk.Operations;
+using PhoneDesk.Services;
 
 namespace PhoneDesk.Mcp.Tools;
 
@@ -149,7 +150,7 @@ internal sealed class HolidayListTools
             directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         if (!inFolder ||
-            !name.StartsWith("phonedesk-holiday-backup-", StringComparison.OrdinalIgnoreCase) ||
+            !name.StartsWith(FileHolidayBackupStore.HolidayPrefix, StringComparison.OrdinalIgnoreCase) ||
             !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException(
@@ -163,7 +164,7 @@ internal sealed class HolidayListTools
     {
         var directory = _environment.BackupDirectory(_tenant.TenantId);
         return Directory.Exists(directory)
-            ? Directory.EnumerateFiles(directory, "phonedesk-holiday-backup-*.json").OrderByDescending(file => file, StringComparer.Ordinal).FirstOrDefault()
+            ? Directory.EnumerateFiles(directory, FileHolidayBackupStore.HolidayPrefix + "*.json").OrderByDescending(file => file, StringComparer.Ordinal).FirstOrDefault()
             : null;
     }
 

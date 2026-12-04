@@ -667,6 +667,59 @@ public sealed class HolidayScheduleOperationsTests
     }
 
     [Fact]
+    public void RenameCheck_AfterAPartialFailureASecondRunKeepsTheNamesTheFirstRunSet()
+    {
+        const string secondFlow = "f4444444-0000-0000-0000-000000000004";
+        // The first run saved Main AA and failed on Branch AA, so the schedule kept its name.
+        var partly = Read(State(
+            new[]
+            {
+                Attendant(AaId, "Main AA", new[] { Link(Y2026, Flow2026) }, new[] { NamedFlow(Flow2026, "Ferien 2027/2028", "Ferien 2027/2028") }),
+                Attendant(SecondAa, "Branch AA", new[] { Link(Y2026, secondFlow) }, new[] { NamedFlow(secondFlow, "Ferien 2026/2027", "Ferien 2026/2027") })
+            },
+            new[] { Schedule(Y2026, "X 2026-2027", "2026-12-24T00:00:00", "2027-01-03T00:00:00", AaId, SecondAa) }));
+
+        var again = HolidayScheduleOperations.AssessRename(partly, new RenameRequest(Y2026, "X 2027-2028"));
+
+        Assert.True(again.RenamesSchedule);
+        var left = Assert.Single(again.ToSave);
+        Assert.Equal(SecondAa, left.AutoAttendantId);
+        Assert.Equal("Ferien 2027/2028", left.NewCallFlowName);
+        Assert.Equal("Ferien 2027/2028", left.NewMenuName);
+    }
+
+    [Fact]
+    public void RenameCheck_WarnsAboutAMissingAuthorizedUserAndANameAnotherCallFlowHasAndDoesNotStop()
+    {
+        const string goneUser = "99999999-0000-0000-0000-000000000009";
+        var read = Read(State(
+            new[]
+            {
+                Attendant(AaId, "Main AA", new[] { Link(Y2026, Flow2026), Link(Y2020, Flow2020) },
+                    new[] { NamedFlow(Flow2026, "Feiertage 2026", "Feiertage 2026"), NamedFlow(Flow2020, "Weihnachten", "Weihnachten") })
+            },
+            new[]
+            {
+                Schedule(Y2026, "Feiertage 2026", "2026-12-25T00:00:00", "2026-12-26T00:00:00", AaId),
+                Schedule(Y2020, "Feiertage 2020", "2020-12-25T00:00:00", "2020-12-26T00:00:00", AaId)
+            }));
+        var state = new HolidayCallHandlingState
+        {
+            AutoAttendants = read.AutoAttendants,
+            Schedules = read.Schedules,
+            MissingAuthorizedUsers = new[] { new AuthorizedUserProblem(AaId, goneUser) }
+        };
+
+        var assessment = HolidayScheduleOperations.AssessRename(state, new RenameRequest(Y2026, "Weihnachten"));
+
+        Assert.True(assessment.CanSave);
+        Assert.Equal(new[] { "callFlowNameInUse", "missingAuthorizedUsers" }, assessment.Warnings.Select(warning => warning.Code));
+        Assert.Contains(goneUser, assessment.Warnings[1].Message);
+        // The schedule only: no auto attendant is saved, so there is nothing to warn about.
+        Assert.Empty(HolidayScheduleOperations.AssessRename(state, new RenameRequest(Y2026, "Weihnachten", RenameCallFlows: false)).Warnings);
+    }
+
+    [Fact]
     public async Task RenameTool_ShowsEveryNameSavesAndReportsWhatTeamsHolds()
     {
         string TenantWith(string schedule, string flow, string menu) => State(

@@ -197,7 +197,7 @@ internal sealed class HolidayChangeTools
         });
 
     [McpServerTool(Name = "rename_holiday_schedule", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
-    [Description("Gives a holiday schedule that exists another name, and renames the holiday call flow and its menu on every auto attendant that uses the schedule, so that all three names agree. Callers hear no difference: the dates, the greeting and the call handling stay as they are. By default the names of the call flow and the menu follow the schedule: the old schedule name inside them, or the number that differs between the old and the new schedule name (the year), is replaced; a name that holds neither stays. To set the name of the call flows and menus directly, give callFlowName; with callFlowName and without newName the schedule keeps its name, which repairs a call flow or menu that still carries last year's name. A call flow that another schedule of the auto attendant uses too is left as it is and reported. The first call shows the old and the new name of the schedule and, per auto attendant, of the call flow and the menu. A name that another schedule has already is refused. The call flows are saved first and the schedule last, so when one auto attendant cannot be saved the schedule keeps its name and the same call can run again. After the save the server reads the tenant again and reports every name that is not as planned." + TwoCalls)]
+    [Description("Gives a holiday schedule that exists another name, and renames the holiday call flow and its menu on every auto attendant that uses the schedule, so that all three names agree. Callers hear no difference: the dates, the greeting and the call handling stay as they are. By default the names of the call flow and the menu follow the schedule: the old schedule name inside them, or the number that differs between the old and the new schedule name (the year), is replaced; a name that holds neither stays. To set the name of the call flows and menus directly, give callFlowName; with callFlowName and without newName the schedule keeps its name, which repairs a call flow or menu that still carries last year's name. A call flow that another schedule of the auto attendant uses too is left as it is and reported. The first call shows the old and the new name of the schedule and, per auto attendant, of the call flow and the menu. A name that another schedule has already is refused. The call flows are saved first and the schedule last, so when one auto attendant cannot be saved the schedule keeps its name and the same call can run again. After the save the server reads the tenant again and reports every name that is not as planned. The preview also holds warnings, which do not stop the change: an auto attendant with an authorized user that no longer exists (Teams can refuse to save it until the user is taken off the auto attendant), and a call flow name that another call flow of the same auto attendant has already." + TwoCalls)]
     public Task<string> RenameHolidaySchedule(
         [Description("ID of the schedule (list_holiday_schedules).")] string scheduleId,
         [Description("The new name of the schedule. Omit to keep the name and change only the call flows.")] string? newName = null,
@@ -212,7 +212,8 @@ internal sealed class HolidayChangeTools
                 string.IsNullOrWhiteSpace(newName) ? null : newName.Trim(),
                 renameCallFlows,
                 string.IsNullOrWhiteSpace(callFlowName) ? null : callFlowName.Trim());
-            var state = await _reader.ReadAsync(null, includeAutoAttendants: true, checkAuthorizedUsers: false, cancellationToken);
+            // With the authorized users: one that no longer exists makes Teams refuse the save, and the preview says so.
+            var state = await _reader.ReadAsync(null, includeAutoAttendants: true, checkAuthorizedUsers: true, cancellationToken);
             var assessment = HolidayScheduleOperations.AssessRename(state, request);
             var preview = RenamePreview(assessment);
             if (assessment.Blockers.Count > 0)
@@ -293,7 +294,8 @@ internal sealed class HolidayChangeTools
                 newMenuName = flow.NotRenamed is null ? flow.NewMenuName : flow.MenuName,
                 changes = flow.Changes,
                 notRenamed = flow.NotRenamed
-            }).ToList()
+            }).ToList(),
+            warnings = assessment.Warnings.Select(warning => new { code = warning.Code, message = warning.Message }).ToList()
         };
 
     [McpServerTool(Name = "retire_holiday_schedules", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true)]

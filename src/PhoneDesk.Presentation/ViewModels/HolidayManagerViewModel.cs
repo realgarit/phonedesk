@@ -838,6 +838,11 @@ namespace PhoneDesk.ViewModels
                         }));
             }
 
+            foreach (var warning in assessment.Warnings)
+            {
+                lines.Add(Line(UiTextKey.HolidayManagerPreviewWarning, "Check first: {value}", warning.Message));
+            }
+
             if (assessment.CanSave)
             {
                 _scopeAttendants = assessment.ToSave.Select(flow => flow.AutoAttendantId).ToList();

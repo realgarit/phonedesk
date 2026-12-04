@@ -84,13 +84,14 @@ public sealed class ReleaseConfigurationTests
     public void McpServer_IsPublishedIntoTheAppFolderInEveryPackagingJob()
     {
         // The installers pack the app's publish folder. The server must be added to it right after
-        // the app is published, in the release job and in the pull request packaging smoke job.
+        // the app is published, for each runtime, in the release job and in the pull request
+        // packaging smoke job.
         var root = FindRepositoryRoot();
         var buildWorkflow = File.ReadAllText(Path.Combine(root, ".github", "workflows", "build.yml"));
         var publishSteps = System.Text.RegularExpressions.Regex.Matches(
             buildWorkflow,
-            @"run: dotnet publish phonedesk\.csproj [^\r\n]*\r?\n\r?\n\s*- name: Add MCP server to the publish output[^\r\n]*\r?\n(?:\s*#[^\r\n]*\r?\n)*\s*env:\r?\n\s*RUNTIME: [^\r\n]*\r?\n\s*shell: bash\r?\n\s*run: bash scripts/publish-mcp-server\.sh ""\$RUNTIME"" ""\./publish/\$RUNTIME""");
-        var appPublishes = System.Text.RegularExpressions.Regex.Matches(buildWorkflow, @"run: dotnet publish phonedesk\.csproj ");
+            @"dotnet publish phonedesk\.csproj [^\r\n]*--output ""\./publish/\$RUNTIME""\r?\n\s*bash scripts/publish-mcp-server\.sh ""\$RUNTIME"" ""\./publish/\$RUNTIME""\r?\n");
+        var appPublishes = System.Text.RegularExpressions.Regex.Matches(buildWorkflow, @"dotnet publish phonedesk\.csproj ");
 
         Assert.Equal(2, appPublishes.Count);
         Assert.Equal(appPublishes.Count, publishSteps.Count);

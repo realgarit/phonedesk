@@ -23,6 +23,7 @@ public static class SimulatedMigrationTarget
         SIM group Support Team [support,mail=True,security=False,types=Unified,Private,Agents of the support] members=anna@fabrikam.com
         SIM account raaa-main@fabrikam.com [Main AA account,ce933385,CH,licenses=1]
         SIM account racq-support@fabrikam.com [Support CQ account,11cd3e2e,CH,licenses=0]
+        SIM account spare@fabrikam.com [Spare account,11cd3e2e,DE,licenses=0]
         SIM audio cq-welcome.mp3 [HuntGroup,29]
         SIM audio hold.wav [HuntGroup,18]
         SIM audio welcome.wav [OrgAutoAttendant,34]
@@ -31,7 +32,7 @@ public static class SimulatedMigrationTarget
         SIM queue Channel CQ [AgentAlertTime=20; AllowOptOut=False; ConferenceMode=True; LanguageId=en-US; NoAgentAction=Queue; NoAgentApplyTo=AllCalls; OverflowAction=DisconnectWithBusy; OverflowThreshold=50; PresenceBasedRouting=True; RoutingMethod=LongestIdle; TimeoutAction=Forward; TimeoutActionTarget=Main AA; TimeoutThreshold=1200; UseDefaultMusicOnHold=True; WelcomeTextToSpeechPrompt=Welcome]
         SIM queue Support CQ [AgentAlertTime=30; AllowOptOut=True; CallbackEmailNotificationTarget=Support Team; CallbackOfferTextToSpeechPrompt=Drücken Sie 1 für einen Rückruf.; CallbackRequestDtmf=Tone1; ConferenceMode=True; DistributionLists=Support Team; EnableTimeoutSharedVoicemailTranscription=True; IsCallbackEnabled=True; LanguageId=de-DE; MusicOnHoldAudioFileId=hold.wav; NoAgentAction=Forward; NoAgentActionTarget=tel:+41445556677; NoAgentApplyTo=NewCalls; OboResourceAccountIds=raaa-main@fabrikam.com; OverflowAction=Forward; OverflowActionCallPriority=3; OverflowActionTarget=anna@fabrikam.com; OverflowRedirectPersonTextToSpeechPrompt=Sie werden mit Anna verbunden.; OverflowThreshold=50; PresenceBasedRouting=False; RoutingMethod=Attendant; ServiceLevelThresholdResponseTimeInSecond=20; TimeoutAction=SharedVoicemail; TimeoutActionTarget=Voicemail Box; TimeoutSharedVoicemailTextToSpeechPrompt=Bitte hinterlassen Sie eine Nachricht.; TimeoutThreshold=1200; Users=ben@fabrikam.com; WaitTimeBeforeOfferingCallbackInSecond=60; WelcomeMusicAudioFileId=cq-welcome.mp3]
         SIM attendant Main AA [de-DE,Female,W. Europe Standard Time,voice | default flow Main AA Default Call Flow{greet=audio:welcome.wav menu Main menu[Tone1=TransferCallToTarget>ApplicationEndpoint:racq-support@fabrikam.com,Tone2=TransferCallToTarget>User:anna@fabrikam.com,Tone3=TransferCallToTarget>ExternalPstn:tel:+41441112233,Tone4=TransferCallToTarget>SharedVoicemail:Voicemail Box(transcription),Tone0=TransferCallToOperator] prompts=say:Drücken Sie 1 für den Support, "2" für Anna. dialByName} | flow After hours{greet=say:Wir sind geschlossen. menu Closed[Automatic=DisconnectCall]} | flow Christmas{greet=say:Frohe Weihnachten, heute ist geschlossen. menu Christmas[Automatic=DisconnectCall]} | AfterHours@After Hours->After hours | Holiday@Christmas 2026->Christmas | operator=User:ben@fabrikam.com | authorized=anna@fabrikam.com]
-        SIM attendant Night AA [en-US,Male,UTC | default flow Night AA Default Call Flow{menu Night[Automatic=TransferCallToTarget>ConfigurationEndpoint:Support CQ]}]
+        SIM attendant Night AA [en-US,Male,UTC | default flow Night AA Default Call Flow{menu Night[Automatic=TransferCallToTarget>ConfigurationEndpoint:Support CQ]} | names+Office]
         SIM link raaa-main@fabrikam.com -> Main AA [AutoAttendant,priority=2]
         SIM link racq-support@fabrikam.com -> Support CQ [CallQueue,priority=2]
         """;
@@ -208,6 +209,11 @@ public static class SimulatedMigrationTarget
             $global:simAccounts
         }
         function global:Get-CsAutoAttendant { [CmdletBinding()] param([string]$Identity, [string]$NameFilter, [uint32]$First, [uint32]$Skip)
+            if ($Identity) {
+                $pdFound = @($global:simAttendants | Where-Object { $_.Identity -eq $Identity })
+                if ($pdFound.Count -eq 0) { throw "The auto attendant $Identity does not exist." }
+                return $pdFound[0]
+            }
             @($global:simAttendants | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
         }
         function global:Get-CsCallQueue { [CmdletBinding()] param([string]$Identity, [string]$NameFilter, [int]$First, [int]$Skip)
@@ -341,6 +347,7 @@ public static class SimulatedMigrationTarget
         }
         function global:New-CsAutoAttendant { [CmdletBinding()] param([string]$Name, [string]$LanguageId, [string]$VoiceId, [string]$TimeZoneId, $DefaultCallFlow, $CallFlows, $CallHandlingAssociations, $Operator, [switch]$EnableVoiceResponse, $InclusionScope, $ExclusionScope, [guid[]]$AuthorizedUsers, [guid[]]$HideAuthorizedUsers, [string]$UserNameExtension)
             if ($Name -eq $global:simFailAttendant) { throw "Simulated failure of $Name." }
+            if ($global:simFailSecondOfName -and @($global:simAttendants | Where-Object { $_.Name -eq $Name }).Count -gt 0) { throw 'Simulated failure: the service is not available.' }
             # A client that gives up waiting while the import runs.
             if ($global:pdProcess['Cancel']) { $global:pdProcess['Cancel'].Cancel() }
             $pdId = & $global:simNewId '7b'
@@ -352,11 +359,21 @@ public static class SimulatedMigrationTarget
             if ($InclusionScope) { $pdParts += 'include ' + (Get-SimPart $InclusionScope) }
             if ($ExclusionScope) { $pdParts += 'exclude ' + (Get-SimPart $ExclusionScope) }
             if ($AuthorizedUsers) { $pdParts += 'authorized=' + (Get-SimName $AuthorizedUsers) }
-            $global:simAttendants += @([pscustomobject]@{ Identity = $pdId; Name = $Name; Detail = ($pdParts -join ' | ') })
+            $global:simAttendants += @([pscustomobject]@{ Identity = $pdId; Name = $Name; Detail = ($pdParts -join ' | '); UserNameExtension = 'None' })
             $global:simNames[$pdId] = $Name
+            # MicrosoftTeams 8.1.0 passes -UserNameExtension on to the inner Get-CsAutoAttendantStatus,
+            # which does not know it: the auto attendant exists and the call still fails.
+            if ($PSBoundParameters.ContainsKey('UserNameExtension') -or $Name -eq $global:simFailAttendantAfterCreate) {
+                throw "A parameter cannot be found that matches parameter name 'UserNameExtension'."
+            }
             # Another profile signs in to another tenant while the import runs.
             if ($global:simSwitchTenantAfterAttendant) { $global:simTargetTenant = '0b000000-0000-4000-8000-000000000002'; $global:simGraphTargetTenant = '0b000000-0000-4000-8000-000000000002' }
             [pscustomobject]@{ Identity = $pdId; Name = $Name }
+        }
+        function global:Set-CsAutoAttendant { [CmdletBinding()] param($Instance)
+            $pdStored = @($global:simAttendants | Where-Object { $_.Identity -eq $Instance.Identity })
+            if ($pdStored.Count -eq 0) { throw "The auto attendant $($Instance.Identity) does not exist." }
+            $pdStored[0].UserNameExtension = [string]$Instance.UserNameExtension
         }
         # An account that serves nothing has no association, and Teams reports an error whose text is
         # not known: the stand-in uses a text the import cannot recognise.
@@ -386,7 +403,10 @@ public static class SimulatedMigrationTarget
                 $pdText = @($pdQueue.Settings.Keys | Sort-Object | ForEach-Object { "$_=$(Get-SimName $pdQueue.Settings[$_])" }) -join '; '
                 Write-Output "SIM queue $($pdQueue.Name) [$pdText]"
             }
-            foreach ($pdAttendant in @($global:simAttendants | Sort-Object Name)) { Write-Output "SIM attendant $($pdAttendant.Name) [$($pdAttendant.Detail)]" }
+            foreach ($pdAttendant in @($global:simAttendants | Sort-Object Name)) {
+                $pdExtension = if ($pdAttendant.UserNameExtension -and $pdAttendant.UserNameExtension -ne 'None') { " | names+$($pdAttendant.UserNameExtension)" } else { '' }
+                Write-Output "SIM attendant $($pdAttendant.Name) [$($pdAttendant.Detail)$pdExtension]"
+            }
             foreach ($pdLink in @($global:simLinks | Sort-Object { Get-SimName $_.Id })) {
                 Write-Output "SIM link $(Get-SimName $pdLink.Id) -> $(Get-SimName $pdLink.ConfigurationId) [$($pdLink.ConfigurationType)$(if ($pdLink.CallPriority) { ',priority=' + $pdLink.CallPriority })]"
             }

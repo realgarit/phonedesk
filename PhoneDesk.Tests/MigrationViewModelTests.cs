@@ -69,17 +69,17 @@ namespace PhoneDesk.Tests
 
             Assert.True(page.HasComparison, page.StatusMessage);
             Assert.True(page.CanCreate, page.StatusMessage);
-            Assert.Equal(new[] { "Create=12", "Use as it is=1" }, page.ImportCounts.Select(row => row.Label + "=" + row.Value));
+            Assert.Equal(new[] { "Create=13", "Use as it is=1" }, page.ImportCounts.Select(row => row.Label + "=" + row.Value));
             Assert.Contains("Fabrikam AG", page.ImportRoute);
             Assert.All(page.ImportPoints, point => Assert.False(string.IsNullOrWhiteSpace(point.Text) || point.Text.Contains('{', StringComparison.Ordinal), point.Text));
 
             await page.CreateCommand.ExecuteAsync(null);
 
-            Assert.Contains("Created 12 objects", page.StatusMessage);
+            Assert.Contains("Created 13 objects", page.StatusMessage);
             await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
             // After the run the page shows the target as it is now: everything exists.
             Assert.False(page.CanCreate);
-            Assert.Equal(new[] { "Use as it is=13" }, page.ImportCounts.Select(row => row.Label + "=" + row.Value));
+            Assert.Equal(new[] { "Use as it is=14" }, page.ImportCounts.Select(row => row.Label + "=" + row.Value));
         }
 
         [Fact]
@@ -95,7 +95,7 @@ namespace PhoneDesk.Tests
 
             _harness.DialogService.Verify(dialog => dialog.ShowConfirmationAsync(
                 It.Is<string>(title => title.Contains("Migration import", StringComparison.Ordinal)),
-                It.Is<string>(message => System.Text.RegularExpressions.Regex.IsMatch(message, @"^\d+ steps run\. They create 12 objects and add members, licenses, settings and associations, also to the 1 objects that exist\."))), Times.Once);
+                It.Is<string>(message => System.Text.RegularExpressions.Regex.IsMatch(message, @"^\d+ steps run\. They create 13 objects and add members, licenses, settings and associations, also to the 1 objects that exist\."))), Times.Once);
             Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(target));
             Assert.True(page.CanCreate);
         }

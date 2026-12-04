@@ -816,6 +816,17 @@ public static class MigrationPackage
     public static IEnumerable<MigrationCallFlow> FlowsOf(MigrationAutoAttendant attendant)
         => (attendant.DefaultCallFlow is null ? Array.Empty<MigrationCallFlow>() : new[] { attendant.DefaultCallFlow }).Concat(attendant.CallFlows);
 
+    /// <summary>
+    /// The settings that hold a value other than their default. The export of 3.44.0 also wrote
+    /// the enum default "None" (for example MainlineAttendantAgentVoiceId), which is not a setting
+    /// that needs a person.
+    /// </summary>
+    private static IEnumerable<string> SetKeys(IReadOnlyDictionary<string, string> settings)
+        => settings.Where(setting => !string.IsNullOrWhiteSpace(setting.Value) &&
+                                     !string.Equals(setting.Value.Trim(), "None", StringComparison.OrdinalIgnoreCase) &&
+                                     !string.Equals(setting.Value.Trim(), "False", StringComparison.OrdinalIgnoreCase))
+            .Select(setting => setting.Key);
+
     private static IEnumerable<MigrationPrompt> PromptsOf(MigrationCallFlow flow)
         => flow.Greetings
             .Concat(flow.Menu?.Prompts ?? Array.Empty<MigrationPrompt>())
@@ -906,9 +917,9 @@ public static class MigrationPackage
             }
 
             CheckOther(AutoAttendantType, attendant.Id, attendant.Name,
-                attendant.OtherSettings.Keys
-                    .Concat(FlowsOf(attendant).SelectMany(flow => flow.OtherSettings.Keys))
-                    .Concat(FlowsOf(attendant).SelectMany(flow => flow.Menu?.Options ?? Array.Empty<MigrationMenuOption>()).SelectMany(option => option.OtherSettings.Keys))
+                SetKeys(attendant.OtherSettings)
+                    .Concat(FlowsOf(attendant).SelectMany(flow => SetKeys(flow.OtherSettings)))
+                    .Concat(FlowsOf(attendant).SelectMany(flow => flow.Menu?.Options ?? Array.Empty<MigrationMenuOption>()).SelectMany(option => SetKeys(option.OtherSettings)))
                     .Concat(targets.Any(target => !string.IsNullOrWhiteSpace(target.SharedVoicemailHistoryTemplateId))
                         ? new[] { "SharedVoicemailHistoryTemplateId" }
                         : Array.Empty<string>()));
@@ -943,7 +954,7 @@ public static class MigrationPackage
 
             // New-CsCallQueue has no -Description, so the description is not created again.
             CheckOther(CallQueueType, queue.Id, queue.Name,
-                queue.OtherSettings.Keys.Concat(string.IsNullOrWhiteSpace(queue.Description) ? Array.Empty<string>() : new[] { "Description" }));
+                SetKeys(queue.OtherSettings).Concat(string.IsNullOrWhiteSpace(queue.Description) ? Array.Empty<string>() : new[] { "Description" }));
         }
 
         var used = document.AutoAttendants.SelectMany(attendant => attendant.ResourceAccountIds)

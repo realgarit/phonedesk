@@ -557,7 +557,8 @@ public static class MigrationExport
                 foreach ($pdName in $pdNames) {
                     $pdValue = $pdObject.$pdName
                     $pdText = (@($pdValue) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ }) -join ','
-                    if ($pdText -and $pdText -ne 'False') { $pdOther[$pdName] = $pdText }
+                    # 'None' is the default of the enum settings: nothing for a person to do.
+                    if ($pdText -and $pdText -ne 'False' -and $pdText -ne 'None') { $pdOther[$pdName] = $pdText }
                 }
                 $pdOther
             }

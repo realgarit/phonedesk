@@ -105,10 +105,13 @@ internal sealed class CreatedObjectGuard
     /// Records an object whose own "created" line is in the output of a script that made several
     /// objects. The script can have failed later, and the tenant does not have to show the object
     /// yet: a new resource account is not visible for some seconds. The pre-change backup must
-    /// still show that the object did not exist before.
+    /// still show that the object did not exist before; without that backup, the names the tenant
+    /// held right before the change (<paramref name="namesBefore"/>) are the proof.
     /// </summary>
-    public Task ClaimProvenAsync(TenantObjectType type, string name, string operation, string? output, CancellationToken cancellationToken)
-        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: true, null, cancellationToken);
+    public Task ClaimProvenAsync(
+        TenantObjectType type, string name, string operation, string? output, CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? namesBefore = null)
+        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: true, namesBefore, cancellationToken);
 
     /// <summary>Records a created object and stores its immutable ID when the tenant already shows it.</summary>
     public Task ClaimAsync(

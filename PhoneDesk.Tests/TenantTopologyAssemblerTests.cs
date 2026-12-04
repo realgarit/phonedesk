@@ -22,6 +22,25 @@ namespace PhoneDesk.Tests
         private readonly TenantTopologyAssembler _sut = new();
 
         [Fact]
+        public void Assemble_KeepsTheFieldsOfAccountsAutoAttendantsAndQueuesWhoseNameContainsTheSeparator()
+        {
+            var t = _sut.Assemble(
+                "TOPRA: Reception | Zurich|raaa@contoso.com|ra-obj-1|+41 21 000|AutoAttendant|True\n" +
+                "TOPAA: Main | Zurich|aa-id-1|de-CH|W. Europe Standard Time|ra-obj-1|sched-1|cq-id-1\n" +
+                "TOPCQ: Support | Zurich|cq-id-1|Attendant|30|agent-1|grp-1|ra-obj-2\n",
+                DateTimeOffset.UnixEpoch);
+
+            var account = Assert.Single(t.ResourceAccounts);
+            Assert.Equal(("Reception | Zurich", "raaa@contoso.com", "ra-obj-1", ResourceAccountKind.AutoAttendant), (account.DisplayName, account.UserPrincipalName, account.ObjectId, account.Kind));
+            var attendant = Assert.Single(t.AutoAttendants);
+            Assert.Equal(("Main | Zurich", "aa-id-1"), (attendant.Name, attendant.Identity));
+            Assert.Equal(new[] { "ra-obj-1" }, attendant.ResourceAccountObjectIds);
+            var queue = Assert.Single(t.CallQueues);
+            Assert.Equal(("Support | Zurich", "cq-id-1", 30), (queue.Name, queue.Identity, queue.AgentAlertTime));
+            Assert.Equal(new[] { "ra-obj-2" }, queue.ResourceAccountObjectIds);
+        }
+
+        [Fact]
         public void Assemble_KeepsTheObjectIdOfAGroupWhoseNameContainsTheSeparator()
         {
             // A display name with "|" must not shift the fields: the ID would otherwise be part of the

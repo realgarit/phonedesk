@@ -88,9 +88,9 @@ public sealed class MigrationImportTests : IDisposable
             package, domainMap: SimulatedMigrationTarget.DomainMap, planId: change.GetProperty("planId").GetString(), cancellationToken: Cancellation));
 
         Assert.True(applied.GetProperty("complete").GetBoolean(), applied.ToString());
-        Assert.Equal(12, applied.GetProperty("created").GetArrayLength());
+        Assert.Equal(13, applied.GetProperty("created").GetArrayLength());
         // A new resource account is not visible to Graph at once: the import waited and tried again.
-        Assert.Contains("30", await tenant.ExecuteCommandAsync("$global:simSlept", Cancellation));
+        Assert.Contains("45", await tenant.ExecuteCommandAsync("$global:simSlept", Cancellation));
         await SimulatedMigrationTarget.AssertExpectedStateAsync(tenant);
         Assert.True(File.Exists(applied.GetProperty("journal").GetString()));
     }
@@ -137,7 +137,7 @@ public sealed class MigrationImportTests : IDisposable
             {
                 "autoAttendant Main AA", "autoAttendant Night AA", "callQueue Channel CQ", "callQueue Support CQ",
                 "holidaySchedule Christmas 2026", "m365Group Support Team",
-                "resourceAccount raaa-main@fabrikam.com", "resourceAccount racq-support@fabrikam.com"
+                "resourceAccount raaa-main@fabrikam.com", "resourceAccount racq-support@fabrikam.com", "resourceAccount spare@fabrikam.com"
             },
             ledger);
     }
@@ -255,6 +255,31 @@ public sealed class MigrationImportTests : IDisposable
         Assert.Equal(
             new[] { "domainMissing:raaa-main@contoso.com:contoso.com", "domainMissing:racq-support@contoso.com:contoso.com" },
             plan.Blockers.Select(point => $"{point.Code}:{point.ObjectName}:{point.Detail}").OrderBy(text => text, StringComparer.Ordinal));
+        // The account that serves nothing does not stop the import: it is left out with a point.
+        var spare = Assert.Single(plan.Points, point => point.ObjectName == "spare@contoso.com");
+        Assert.Equal((MigrationImport.UnusedAccountLeftOut, MigrationImport.DomainMissing, false), (spare.Code, spare.Detail, spare.Blocking));
+    }
+
+    [Fact]
+    public async Task Compare_GivesTheFreeLicensesToTheAccountsThatServeSomethingFirst()
+    {
+        // The target has one free license. An account that serves nothing sorts first by name; it must not take it.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document =>
+        {
+            var accounts = document["resourceAccounts"]!.AsArray();
+            var main = accounts.Single(account => account!["userPrincipalName"]!.GetValue<string>() == "raaa-main@contoso.com")!;
+            var spare = accounts.Single(account => account!["userPrincipalName"]!.GetValue<string>() == "spare@contoso.com")!;
+            spare["userPrincipalName"] = "aaa-spare@contoso.com";
+            spare["licenses"] = main["licenses"]!.DeepClone();
+        });
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+
+        var plan = await CompareAsync(target, package);
+
+        Assert.Equal(
+            new[] { "aaa-spare@fabrikam.com", "racq-support@fabrikam.com" },
+            plan.Points.Where(point => point.Code == MigrationImport.LicenseMissing).Select(point => point.ObjectName).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -282,6 +307,89 @@ public sealed class MigrationImportTests : IDisposable
 
         Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
         await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
+    public async Task Import_RecordsAnAutoAttendantTeamsCreated_WhenItsCreateCallFailedAfterwards()
+    {
+        // Found in a live migration: New-CsAutoAttendant created the auto attendant and then threw.
+        // It was reported as failed, left out of the journal, and the next comparison found its name taken.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailAttendantAfterCreate = 'Main AA'", Cancellation);
+
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        var key = "attendant:" + SimulatedMigrationSource.MainAttendant;
+        Assert.Contains(outcome.Created, item => item.Key == key);
+        Assert.Contains("Created, but Teams reported an error", Assert.Single(outcome.Failed).Message, StringComparison.Ordinal);
+        Assert.Empty(outcome.Skipped);
+        // The steps that need the auto attendant ran: its account is linked to it.
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+
+        await target.ExecuteCommandAsync("$global:simFailAttendantAfterCreate = ''", Cancellation);
+        var second = await CompareAsync(target, package);
+        Assert.Empty(second.Blockers);
+        Assert.Equal(MigrationImportAction.Reuse, Assert.Single(second.Items, item => item.Key == key).Action);
+        Assert.Equal(0, second.PendingSteps);
+    }
+
+    [Fact]
+    public async Task Import_DoesNotTakeAnObjectOfTheSameNameThisRunCreated_ForAFailedCreate()
+    {
+        // Two auto attendants of one name: the second create fails before Teams makes anything. The
+        // object of that name in the tenant is the first one, which this run made: it stays the first one's.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document => Named(document, "autoAttendants", "Night AA")["name"] = "Main AA");
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simFailSecondOfName = $true", Cancellation);
+
+        var outcome = await ApplyAsync(target, await CompareAsync(target, package));
+
+        var failed = Assert.Single(outcome.Failed, item => item.Key.StartsWith("attendant:", StringComparison.Ordinal));
+        Assert.Contains("service is not available", failed.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(outcome.Created, item => item.Key == failed.Key);
+        Assert.Single(outcome.Created, item => item.Key.StartsWith("attendant:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task McpImport_RecordsWhatItCreated_WithoutAFullBackup()
+    {
+        // Found in a live migration: with the backup switched off the ledger stayed empty, so the
+        // delete tools accepted none of the 27 objects. The comparison right before the run is the proof.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        using var host = Target(tenant);
+        var tools = host.Tool<MigrationTools>();
+
+        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        var applied = McpTestHost.Parse(await tools.ImportMigrationPackage(
+            package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+        Assert.True(applied.GetProperty("complete").GetBoolean(), applied.ToString());
+
+        var ledger = McpTestHost.Parse(host.Tool<HealthAndBackupTools>().CreatedObjects()).GetProperty("objects").EnumerateArray()
+            .Select(item => item.GetProperty("type").ToString() + " " + item.GetProperty("displayName").GetString())
+            .ToList();
+        Assert.Contains("autoAttendant Main AA", ledger);
+        Assert.Contains("callQueue Support CQ", ledger);
+        Assert.Contains("resourceAccount spare@fabrikam.com", ledger);
+        // The voicemail group existed in the target before: it is used, not recorded.
+        Assert.DoesNotContain("m365Group Voicemail Box", ledger);
+    }
+
+    [Fact]
+    public async Task Compare_DoesNotAskAboutASettingThatHoldsItsDefault_InAPackageOfAnEarlierVersion()
+    {
+        // The export of 3.44.0 wrote "None" for MainlineAttendantAgentVoiceId, and the package raised
+        // settingsNotMigrated for it.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document =>
+            Named(document, "autoAttendants", "Night AA")["otherSettings"] = new JsonObject { ["MainlineAttendantAgentVoiceId"] = "None" });
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+
+        var plan = await CompareAsync(target, package);
+
+        Assert.DoesNotContain(plan.PackagePoints, point => point.ObjectId == SimulatedMigrationSource.NightAttendant);
     }
 
     [Fact]
@@ -523,7 +631,7 @@ public sealed class MigrationImportTests : IDisposable
 
         Assert.Contains(outcome.Failed, item => item.Key.StartsWith("account:", StringComparison.Ordinal) && item.Message.Contains("mutually exclusive", StringComparison.Ordinal));
         // One wait for each new account, which Graph does not show at once; none for the license.
-        Assert.Equal("30", (await target.ExecuteCommandAsync("$global:simSlept", Cancellation)).Trim());
+        Assert.Equal("45", (await target.ExecuteCommandAsync("$global:simSlept", Cancellation)).Trim());
     }
 
     [Fact]
@@ -624,7 +732,7 @@ public sealed class MigrationImportTests : IDisposable
         Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
         var state = await SimulatedMigrationTarget.SummaryAsync(tenant);
         Assert.DoesNotContain("Tone3=", state);
-        Assert.Contains("SIM attendant Night AA [en-US,Male,UTC | default flow Night AA Default Call Flow{menu Night[Automatic=TransferCallToTarget>ConfigurationEndpoint:Main AA]}]", state);
+        Assert.Contains("SIM attendant Night AA [en-US,Male,UTC | default flow Night AA Default Call Flow{menu Night[Automatic=TransferCallToTarget>ConfigurationEndpoint:Main AA]} | names+Office]", state);
     }
 
     [Fact]

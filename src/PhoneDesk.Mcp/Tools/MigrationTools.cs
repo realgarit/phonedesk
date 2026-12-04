@@ -124,7 +124,11 @@ internal sealed class MigrationTools
                 {
                     if (LedgerType(created, document) is { } type)
                     {
-                        await _guard.ClaimProvenAsync(type, created.Name, "MigrationImport", output, CancellationToken.None);
+                        // The comparison read the target right before the run: without a full backup its
+                        // names prove that an object of another name is new.
+                        await _guard.ClaimProvenAsync(
+                            type, created.Name, "MigrationImport", output, CancellationToken.None,
+                            plan.TargetNames.GetValueOrDefault(created.Kind));
                     }
                 }
             }

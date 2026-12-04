@@ -82,6 +82,76 @@ public sealed class TenantDocumentationSnapshotParserTests
         Assert.Equal(0, menu.Occurrence);
     }
 
+    [Fact]
+    public void ParseKeepsAPipeInADisplayNameInsideTheName()
+    {
+        // Found in a live migration: "Name | Company" moved every field one place, so the company
+        // became the sign-in name of every voice user and the backup failed as a duplicate.
+        var raw = CreateRawData() with
+        {
+            Tenant = "DOCDATA_TENANT: Contoso | Holding|tenant-1|CH|de-CH",
+            ResourceAccounts =
+                "DOCDATA_RA_START\n" +
+                "DOCDATA_RA: Reception | Zurich|reception@contoso.example|ra-1|cq-app|+41440000000\n" +
+                "DOCDATA_RA_END\n" +
+                "DOCDATA_ASSOC_START\n" +
+                "DOCDATA_ASSOC: Reception | Zurich|ra-1|cq-1|CallQueue\n" +
+                "DOCDATA_ASSOC_END",
+            VoiceUsers =
+                "DOCDATA_USER_START\n" +
+                "DOCDATA_USER: Ada Lovelace | Contoso|ada@contoso.example|tel:+41440000001|Swiss|AllowCalling|Global\n" +
+                "DOCDATA_USER: Alan Turing | Contoso|alan@contoso.example||Global|Global|Global\n" +
+                "DOCDATA_USER_END"
+        };
+
+        var snapshot = _parser.Parse(raw);
+
+        Assert.Equal("Contoso | Holding", snapshot.Tenant.Name);
+        Assert.Equal("tenant-1", snapshot.Tenant.Id);
+        var account = Assert.Single(snapshot.ResourceAccounts);
+        Assert.Equal(("Reception | Zurich", "reception@contoso.example", "ra-1"), (account.Name, account.UserPrincipalName, account.ObjectId));
+        Assert.Equal("cq-1", Assert.Single(account.Associations).ConfigurationId);
+        Assert.Equal(new[] { "ada@contoso.example", "alan@contoso.example" }, snapshot.VoiceUsers.Select(user => user.UserPrincipalName));
+        Assert.Equal("Ada Lovelace | Contoso", snapshot.VoiceUsers[0].Name);
+        Assert.Equal("tel:+41440000001", snapshot.VoiceUsers[0].LineUri);
+    }
+
+    [Fact]
+    public void ParseKeepsAPipeInTheNamesOfCallQueuesSchedulesAndAgents()
+    {
+        var raw = CreateRawData() with
+        {
+            CallQueues =
+                "DOCDATA_CQ_START\n" +
+                "DOCDATA_CQ: Support | Zurich|cq-1|LongestIdle|20|de-DE|1|10|30|Voicemail|Disconnect\n" +
+                "DOCDATA_CQ_AGENT: Support | Zurich|0b1c2d3e-0000-4000-8000-000000000001|True|Ada Lovelace | Contoso|ada@contoso.example\n" +
+                "DOCDATA_CQ_DL: Support | Zurich|group-1\n" +
+                "DOCDATA_CQ_OVERFLOW: Support | Zurich|Voicemail|voicemail-1|10\n" +
+                "DOCDATA_CQ_TIMEOUT: Support | Zurich|Disconnect|disconnect-1|30\n" +
+                "DOCDATA_CQ_END",
+            Schedules =
+                "DOCDATA_SCHED_START\n" +
+                "DOCDATA_SCHED: Business hours | Zurich|schedule-1|Weekly|1\n" +
+                "DOCDATA_SCHED_DR: Business hours | Zurich|2026-12-24T12:00:00|2026-12-27T08:00:00\n" +
+                "DOCDATA_SCHED_WK: Business hours | Zurich|Monday|08:00:00|17:00:00\n" +
+                "DOCDATA_SCHED_END"
+        };
+
+        var snapshot = _parser.Parse(raw);
+
+        var queue = Assert.Single(snapshot.CallQueues);
+        Assert.Equal(("Support | Zurich", "cq-1", 1), (queue.Name, queue.Identity, queue.AgentCount));
+        var agent = Assert.Single(snapshot.CallQueueAgents);
+        Assert.Equal(
+            ("cq-1", "0b1c2d3e-0000-4000-8000-000000000001", "True", "Ada Lovelace | Contoso", "ada@contoso.example"),
+            (agent.CallQueueIdentity, agent.ObjectId, agent.OptIn, agent.DisplayName, agent.UserPrincipalName));
+        Assert.Equal("cq-1", Assert.Single(snapshot.CallQueueDistributionLists).CallQueueIdentity);
+        Assert.All(snapshot.CallQueueActions, action => Assert.Equal("cq-1", action.CallQueueIdentity));
+        Assert.Equal(("Business hours | Zurich", "schedule-1"), (Assert.Single(snapshot.Schedules).Name, snapshot.Schedules[0].Id));
+        Assert.Equal("schedule-1", Assert.Single(snapshot.ScheduleDateRanges).ScheduleId);
+        Assert.Equal(("schedule-1", "Monday"), (Assert.Single(snapshot.ScheduleWeeklyRanges).ScheduleId, snapshot.ScheduleWeeklyRanges[0].Day));
+    }
+
     internal static TenantDocumentationRawData CreateRawData()
         => new(
             "DOCDATA_TENANT: Contoso|tenant-1|CH|de-CH\nSUCCESS: Tenant info exported",

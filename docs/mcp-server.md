@@ -324,6 +324,17 @@ What the import does:
   is missing hangs up. Auto attendants that send calls to each other are created one after the
   other, and the call that closes the circle is left out with a point.
 - The description of a call queue is not created again: `New-CsCallQueue` has no such setting.
+- The dial-by-name setting of an auto attendant (`UserNameExtension`) is not sent with
+  `New-CsAutoAttendant`, because MicrosoftTeams 8.1.0 then fails after the auto attendant is made.
+  A value other than `None` is saved in its own step right after.
+- When a create step of an auto attendant, call queue or schedule reports an error, the import
+  reads the tenant for an object of that name the run has not recorded yet. One such object is
+  recorded as created, with a failure line, so a second run does not make it again.
+- A resource account that serves no auto attendant and no call queue is created too, for example
+  the account whose number is the caller ID of a queue. Only accounts of the auto attendant or call
+  queue application are carried. Such an account never blocks the import: when it cannot be
+  created it is left out with the point `unusedAccountLeftOut`, and accounts that serve something
+  get the free licenses first.
 - New resource accounts take a while to be visible: a step that fails with "does not exist", "not found"
   or "invalid usage location" is tried again for up to two minutes. Any other error fails the step
   at once. A group member that is there already counts as added.
@@ -349,6 +360,7 @@ Open points of the comparison:
 | `attendantCycle` | Auto attendants send calls to each other; the call that closes the circle is left out. |
 | `callbackOff` | The callback of a call queue stays off: its e-mail group is not created. |
 | `licenseMissing` | No free license for a resource account. Assign it by hand. |
+| `unusedAccountLeftOut` | A resource account that serves nothing is not created; the detail names why (for example `domainMissing`). |
 | `createdEarlier` | An earlier run created the object under the name in the point. It is used under that name. |
 | `nameTaken`, `accountTaken`, `accountInUse`, `domainMissing`, `groupAmbiguous`, `groupNotCreatable`, `scheduleType` | Blocked: the import does not run until these are fixed. |
 
@@ -666,7 +678,7 @@ Environment variables change these rules. Set them only when you understand the 
 
 | Variable | Effect |
 | --- | --- |
-| `PHONEDESK_MCP_SKIP_BACKUP=1` | Changes run without the automatic backup. The server then cannot prove that an object is new, so it records no created objects and the delete tools refuse everything. |
+| `PHONEDESK_MCP_SKIP_BACKUP=1` | Changes run without the automatic backup. The server then cannot prove that most objects are new, so it records no created objects and the delete tools refuse them. Exceptions: `create_holiday_schedule` and `import_migration_package` read the names in the tenant right before the change, and that read is the proof. |
 | `PHONEDESK_MCP_ALLOW_DELETE_EXISTING=1` | Delete tools also accept objects the server did not create. The plan step and the unique-name check still apply. |
 | `PHONEDESK_MCP_DATA_DIR=<folder>` | Stores the server's files in another folder. |
 | `PHONEDESK_MCP_READ_ONLY=1` | The server only reads a tenant. See [A read-only server](#a-read-only-server-for-a-tenant-that-must-not-change). |
@@ -806,6 +818,12 @@ The server keeps its files in `%LOCALAPPDATA%\PhoneDesk\mcp` on Windows
 The Microsoft Store install redirects this folder into the package's own data folder.
 A read-only server uses the folder `mcp-read-only` beside it, or the subfolder `read-only` of the
 folder that `PHONEDESK_MCP_DATA_DIR` names.
+
+Two server entries in an MCP client that start the same program, both not read-only and without
+`PHONEDESK_MCP_DATA_DIR`, share this folder: the configuration, the list of created objects, the
+setup runs and the backups. Backups are kept per tenant and each created object is recorded with
+its tenant, but the configuration is one file. Give each entry its own
+`PHONEDESK_MCP_DATA_DIR` to keep them apart.
 
 | File or folder | Content |
 | --- | --- |

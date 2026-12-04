@@ -20,4 +20,18 @@ internal static class ServerInstructions
 
         The configuration is local to this computer and is kept between sessions. Sign-ins are not kept: each new session signs in again.
         """;
+
+    /// <summary>Sent by a read-only server: it reads one tenant, the source of a migration, and changes nothing.</summary>
+    public const string ReadOnlyText = """
+        This PhoneDesk server is READ-ONLY. It reads Microsoft Teams Phone of one tenant: auto attendants, call queues, resource accounts, agent groups, holiday schedules, phone numbers. It cannot change a tenant: it has no tool that creates, changes or deletes, and it refuses every script that could. Use it for the tenant that must stay as it is, for example the source tenant of a migration. A second PhoneDesk server that is not read-only works for the tenant that is changed; the two servers are two processes with two separate sign-ins.
+
+        Order of work:
+        1. session_status shows mode "readOnly". If not connected: check_modules, then connect_teams, then connect_graph. Each sign-in opens a browser window on the user's computer; tell the user before you call it. A connect call returns after about 45 seconds; when it reports waitingForSignIn, ask the user to finish in the browser and call it again. Ask the user which organization this server is for and pass it as expectedTenant: the server then reads who the connections are and reads nothing when it is another organization. Both sign-ins must use the same organization.
+        2. To look at the tenant: tenant_overview, the list_* tools, tenant_details, holiday_call_handling, list_phone_numbers, run_health_check.
+        3. To keep what was read: backup_tenant writes a snapshot file, export_tenant_report a readable report. Both are written to this computer, in the folder of this server.
+
+        Say in every answer which tenant the values come from (tenant_identity). Do not use a value read here as if it were of another tenant. When the user asks for a change, say that this server is read-only and name the server that changes.
+        """;
+
+    public static string For(PhoneDesk.Operations.TenantAccessMode mode) => mode.ReadOnly ? ReadOnlyText : Text;
 }

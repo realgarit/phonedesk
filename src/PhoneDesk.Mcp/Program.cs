@@ -17,14 +17,17 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
+// A read-only server (PHONEDESK_MCP_READ_ONLY) offers only the tools that read and the sign-in tools.
+var mode = new PhoneDesk.Operations.TenantAccessMode(McpEnvironment.ReadOnlyFromEnvironment());
+
 builder.Services.AddPhoneDeskMcp();
 builder.Services
     .AddMcpServer(options =>
     {
         options.ServerInfo = new() { Name = "phonedesk", Version = PhoneDesk.Mcp.ServerVersion.Text };
-        options.ServerInstructions = ServerInstructions.Text;
+        options.ServerInstructions = ServerInstructions.For(mode);
     })
     .WithStdioServerTransport()
-    .WithToolsFromAssembly();
+    .WithPhoneDeskTools(mode);
 
 await builder.Build().RunAsync();

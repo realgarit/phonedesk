@@ -329,6 +329,45 @@ in different tenants. Both heads now read who the connections are and stop on a 
 - A Microsoft Teams sign-in cannot be given up: it holds the PowerShell session until it ends.
   `restart_sign_in` with `teams` says what the user can do. This part of the request is open.
 
+### A read-only server for a tenant that must not change
+
+The Microsoft Teams and Microsoft Graph PowerShell modules keep one sign-in for each process. One
+server therefore works for one tenant at a time. For work with two tenants, for example a
+migration from one tenant to another, start a second server in read-only mode for the tenant that
+must stay as it is:
+
+```powershell
+claude mcp add phonedesk-source --env PHONEDESK_MCP_READ_ONLY=1 -- "C:\Users\anna\AppData\Local\Programs\PhoneDesk\phonedesk-mcp.exe"
+```
+
+In a JSON configuration, add a second entry with the same command and
+`"env": { "PHONEDESK_MCP_READ_ONLY": "1" }`. Give it a name that says what it is, for example
+`phonedesk-source`. The two servers are two processes with two separate sign-ins.
+
+A read-only server:
+
+- offers only the tools that read (42 of the 88, the sign-in tools included: the `list_*` tools, `tenant_overview`,
+  `tenant_details`, `tenant_identity`, `holiday_call_handling`, `get_call_queue_settings`,
+  `get_auto_attendant_settings`, `run_health_check`, `backup_tenant`, `export_tenant_report`,
+  the previews and the other reading tools) and the four sign-in tools `connect_teams`,
+  `connect_graph`, `disconnect` and `restart_sign_in`. A tool that changes a tenant, the
+  configuration or a profile is not in its tool list;
+- reports `mode: "readOnly"` in `session_status`;
+- makes no plan: a change request is refused before a script is built;
+- checks every script before it reaches PowerShell and runs it only when all its commands are on
+  a list of reading commands (`Get-*`, the sign-in commands, the two export commands for audio
+  files and holidays, and local helpers such as `Where-Object` and `ConvertTo-Json`);
+- keeps its files in its own folder (`mcp-read-only` instead of `mcp`), and does not take up the
+  customer profile of the server that changes.
+
+Pass `expectedTenant` to its `connect_teams` and `connect_graph`, so that a sign-in to another
+organization is reported.
+
+The script check is a guard against a PhoneDesk script that reaches the wrong process. It is not
+a sandbox: it reads the script text and does not limit what the signed-in account is allowed to
+do. An account with a reading role only is the stronger protection where the organization can
+give one.
+
 ### Phone numbers
 
 The desktop app has these on the **Phone Numbers** page; the server has one tool for each. Both
@@ -480,13 +519,14 @@ The server enforces these rules itself. It does not rely on the AI client to fol
 5. **Sign-in is yours.** The server opens the same browser sign-in as the desktop app and keeps
    no sign-in between sessions. Use an account with the roles the desktop app needs.
 
-Two environment variables change these rules. Set them only when you understand the effect.
+Environment variables change these rules. Set them only when you understand the effect.
 
 | Variable | Effect |
 | --- | --- |
 | `PHONEDESK_MCP_SKIP_BACKUP=1` | Changes run without the automatic backup. The server then cannot prove that an object is new, so it records no created objects and the delete tools refuse everything. |
 | `PHONEDESK_MCP_ALLOW_DELETE_EXISTING=1` | Delete tools also accept objects the server did not create. The plan step and the unique-name check still apply. |
 | `PHONEDESK_MCP_DATA_DIR=<folder>` | Stores the server's files in another folder. |
+| `PHONEDESK_MCP_READ_ONLY=1` | The server only reads a tenant. See [A read-only server](#a-read-only-server-for-a-tenant-that-must-not-change). |
 
 ## Where the server is
 
@@ -613,6 +653,7 @@ account is not visible to all Microsoft services for some minutes. The result th
 The server keeps its files in `%LOCALAPPDATA%\PhoneDesk\mcp` on Windows
 (`~/.local/share/PhoneDesk/mcp` on Linux, `~/Library/Application Support/PhoneDesk/mcp` on macOS).
 The Microsoft Store install redirects this folder into the package's own data folder.
+A read-only server uses the folder `mcp-read-only` beside it.
 
 | File or folder | Content |
 | --- | --- |

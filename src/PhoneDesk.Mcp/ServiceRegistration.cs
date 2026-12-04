@@ -18,7 +18,12 @@ internal static class ServiceRegistration
         // Session-lifetime state.
         services.AddSingleton<ILoggingService, StderrLoggingService>();
         services.AddSingleton<ISessionManager, SessionManager>();
-        services.AddSingleton<IPowerShellContextService, PowerShellContextService>();
+        services.AddSingleton(provider => new TenantAccessMode(provider.GetRequiredService<McpEnvironment>().ReadOnly));
+        services.AddSingleton<PowerShellContextService>();
+        services.AddSingleton(provider => HostFor(
+            provider.GetRequiredService<TenantAccessMode>(),
+            provider.GetRequiredService<PowerShellContextService>(),
+            provider.GetRequiredService<ILoggingService>()));
         services.AddSingleton<IMsalGraphAuthenticationService, MsalGraphAuthenticationService>();
         services.AddSingleton<IAuditLog, FileAuditLog>();
         services.AddSingleton<ITenantTopologyCache, TenantTopologyCache>();
@@ -57,7 +62,10 @@ internal static class ServiceRegistration
         services.AddSingleton(provider =>
         {
             var guard = new TenantIdentityGuard();
-            if (provider.GetRequiredService<PhoneDesk.Operations.TenantProfileService>().Active is { } active)
+            // A read-only server works for the other tenant of a migration: the stored profile, with
+            // its expected tenant, belongs to the customer the changing server works for.
+            if (!provider.GetRequiredService<TenantAccessMode>().ReadOnly &&
+                provider.GetRequiredService<PhoneDesk.Operations.TenantProfileService>().Active is { } active)
             {
                 guard.SetExpectation(active.ExpectedTenant, active.ExpectedAccount);
                 // The sessions are named after the profiles, so the first one belongs to the profile in use.
@@ -94,4 +102,11 @@ internal static class ServiceRegistration
 
         return services;
     }
+
+    /// <summary>
+    /// The PowerShell host of the server: in read-only mode every script passes the check of
+    /// <see cref="ReadOnlyPowerShellContextService"/> before it reaches the host.
+    /// </summary>
+    public static IPowerShellContextService HostFor(TenantAccessMode mode, IPowerShellContextService host, ILoggingService? log = null)
+        => mode.ReadOnly ? new ReadOnlyPowerShellContextService(host, log) : host;
 }

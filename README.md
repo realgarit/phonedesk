@@ -130,6 +130,23 @@ If your AI client can run commands, it can do steps 1 and 2 for you: copy the
 See [docs/mcp-server.md](docs/mcp-server.md) for all tools, the safety rules and the other
 clients.
 
+## A read-only window for a second tenant
+
+PhoneDesk works with one tenant in one window. For a tenant that must stay as it is, for example
+the source of a migration, open a second window that only reads: **Settings > Open a read-only
+window**, or start the program with the argument `--read-only` (or with the environment variable
+`PHONEDESK_READ_ONLY=1`):
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\PhoneDesk\phonedesk.exe" --read-only
+```
+
+The window has its own sign-in, shows a **READ-ONLY** badge and a banner, and refuses every
+script that could change the tenant before it runs. It keeps its profiles, setup runs and holiday
+backups in the folder `PhoneDesk\read-only`, apart from the window that changes. The button is
+not offered in an install from the Microsoft Store. The MCP server has the same mode:
+see [A read-only server](docs/mcp-server.md#a-read-only-server-for-a-tenant-that-must-not-change).
+
 ## Updates
 
 The app checks GitHub Releases at startup and shows a non-blocking update indicator.

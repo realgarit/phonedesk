@@ -25,8 +25,13 @@ class Program
         Environment.SetEnvironmentVariable("MSAL_DISABLE_WAM", "true", EnvironmentVariableTarget.Process);
         Environment.SetEnvironmentVariable("AZURE_IDENTITY_DISABLE_WAM", "true", EnvironmentVariableTarget.Process);
 
+        // A window started with --read-only (or PHONEDESK_READ_ONLY) only reads a tenant: the
+        // source side of a migration, in its own process with its own sign-in.
+        var mode = PhoneDesk.Operations.TenantAccessMode.ForDesktop(
+            args, Environment.GetEnvironmentVariable(PhoneDesk.Operations.TenantAccessMode.DesktopVariable));
+
         var services = new ServiceCollection();
-        ConfigureServices(services);
+        ConfigureServices(services, mode);
         var provider = services.BuildServiceProvider();
 
         // Hand the composed container to the App instance (no global static service locator).
@@ -41,13 +46,19 @@ class Program
             .StartWithClassicDesktopLifetime(args);
     }
 
-    private static void ConfigureServices(IServiceCollection services)
+    private static void ConfigureServices(IServiceCollection services, PhoneDesk.Operations.TenantAccessMode mode)
     {
         // Core services (singletons for app lifetime)
+        services.AddSingleton(mode);
         services.AddSingleton<ILoggingService, LoggingService>();
         services.AddSingleton<ISessionManager, SessionManager>();
         services.AddSingleton<INavigationService, NavigationService>();
-        services.AddSingleton<IPowerShellContextService, PowerShellContextService>();
+        // In a read-only window every script passes the read-only check before it reaches the host.
+        services.AddSingleton<PowerShellContextService>();
+        services.AddSingleton<IPowerShellContextService>(provider => mode.ReadOnly
+            ? new ReadOnlyPowerShellContextService(
+                provider.GetRequiredService<PowerShellContextService>(), provider.GetRequiredService<ILoggingService>())
+            : provider.GetRequiredService<PowerShellContextService>());
         services.AddSingleton<IMsalGraphAuthenticationService, MsalGraphAuthenticationService>();
         services.AddSingleton<ISharedStateService, SharedStateService>();
         services.AddSingleton<IUserPreferencesStore, UserPreferencesStore>();
@@ -129,14 +140,25 @@ class Program
         services.AddSingleton<ICallFlowPictureRenderer, PhoneDesk.Services.Reports.SkiaCallFlowPictureRenderer>();
         services.AddTransient<EditSettingsViewModel>();
         services.AddTransient<ProfilesViewModel>();
-        services.AddSingleton<PhoneDesk.Operations.ITenantProfileStore>(_ => new FileTenantProfileStore());
+        // A read-only window works for another tenant than the window that changes: its profiles,
+        // setup runs and holiday backups have their own folder, so neither window writes into the
+        // files of the other.
+        var readOnlyData = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoneDesk", "read-only");
+        services.AddSingleton<PhoneDesk.Operations.ITenantProfileStore>(_ => mode.ReadOnly
+            ? new FileTenantProfileStore(System.IO.Path.Combine(readOnlyData, "profiles.json"))
+            : new FileTenantProfileStore());
         services.AddSingleton<PhoneDesk.Operations.TenantProfileService>(provider =>
             new PhoneDesk.Operations.TenantProfileService(provider.GetRequiredService<PhoneDesk.Operations.ITenantProfileStore>()));
-        services.AddSingleton<PhoneDesk.Operations.IRunJournalStore>(_ => new FileRunJournalStore());
+        services.AddSingleton<PhoneDesk.Operations.IRunJournalStore>(_ => mode.ReadOnly
+            ? new FileRunJournalStore(System.IO.Path.Combine(readOnlyData, "runs"))
+            : new FileRunJournalStore());
         services.AddSingleton<PhoneDesk.Operations.RunJournalService>(provider => new PhoneDesk.Operations.RunJournalService(
             provider.GetRequiredService<PhoneDesk.Operations.IRunJournalStore>(),
             provider.GetRequiredService<IPowerShellCommandService>()));
-        services.AddSingleton<PhoneDesk.Operations.IHolidayBackupStore>(_ => new FileHolidayBackupStore());
+        services.AddSingleton<PhoneDesk.Operations.IHolidayBackupStore>(_ => mode.ReadOnly
+            ? new FileHolidayBackupStore(System.IO.Path.Combine(readOnlyData, "backups"))
+            : new FileHolidayBackupStore());
         services.AddTransient<WelcomeViewModel>();
         services.AddTransient<GetStartedViewModel>();
         services.AddTransient<VariablesViewModel>();

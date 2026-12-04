@@ -599,6 +599,73 @@ namespace PhoneDesk.ViewModels
 
         public bool HasActiveProfile => !string.IsNullOrWhiteSpace(_sharedStateService?.ActiveProfileLabel);
 
+        private readonly PhoneDesk.Operations.TenantAccessMode _accessMode;
+        private readonly IInstallationContext? _installation;
+        private readonly Func<string, string, bool> _startProcess;
+
+        /// <summary>
+        /// True in a window that only reads a tenant (start argument --read-only): the source side
+        /// of a migration. Every script that could change the tenant is refused before it runs.
+        /// </summary>
+        public bool IsReadOnly => _accessMode.ReadOnly;
+
+        /// <summary>The window title: it names the mode, so the two windows of a migration can be told apart in the taskbar.</summary>
+        public string WindowTitle => IsReadOnly
+            ? GetText(UiTextKey.MainWindowTitleReadOnly, "PhoneDesk (read-only)")
+            : "PhoneDesk";
+
+        /// <summary>
+        /// The button that opens a read-only window is offered in a window that changes, where the
+        /// program file is known. Not in an install from the Microsoft Store: a second start of a
+        /// packaged program by its path is not verified there.
+        /// </summary>
+        public bool CanOpenReadOnlyWindow => !IsReadOnly
+            && _installation?.IsPackaged != true
+            && !string.IsNullOrWhiteSpace(Environment.ProcessPath);
+
+        /// <summary>Starts this program a second time as a read-only window, with its own sign-in.</summary>
+        [RelayCommand]
+        private void OpenReadOnlyWindow()
+        {
+            if (!CanOpenReadOnlyWindow)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_startProcess(Environment.ProcessPath!, PhoneDesk.Operations.TenantAccessMode.DesktopArgument))
+                {
+                    LogLocalized(UiTextKey.MainReadOnlyWindowOpenedLog, "A read-only window was opened", LogLevel.Info);
+                    return;
+                }
+
+                LogLocalized(
+                    UiTextKey.MainReadOnlyWindowFailedLog,
+                    "The read-only window could not be opened: {error}",
+                    LogLevel.Warning,
+                    new Dictionary<string, object?> { ["error"] = Environment.ProcessPath });
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or System.IO.IOException or PlatformNotSupportedException)
+            {
+                LogLocalized(
+                    UiTextKey.MainReadOnlyWindowFailedLog,
+                    "The read-only window could not be opened: {error}",
+                    LogLevel.Warning,
+                    new Dictionary<string, object?> { ["error"] = ex.Message });
+            }
+        }
+
+        private static bool StartProcess(string file, string argument)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo { FileName = file, UseShellExecute = false };
+            start.ArgumentList.Add(argument);
+            // The new window must not take the mode from this process's environment by accident, and
+            // needs no variable from it: the argument alone says what it is.
+            using var process = System.Diagnostics.Process.Start(start);
+            return process is not null;
+        }
+
         /// <summary>
         /// Takes up the profile that was in use when the application was closed: its configuration,
         /// its name in the shell, and its expected tenant for the next sign-in. A profile that cannot
@@ -663,12 +730,23 @@ namespace PhoneDesk.ViewModels
             PhoneDesk.Operations.TenantProfileService? profiles = null,
             PhoneDesk.Operations.TenantIdentityGuard? identityGuard = null,
             ITenantAsCodeService? tenantAsCode = null,
-            IMsalGraphAuthenticationService? graphAuthentication = null)
+            IMsalGraphAuthenticationService? graphAuthentication = null,
+            PhoneDesk.Operations.TenantAccessMode? accessMode = null,
+            IInstallationContext? installation = null,
+            Func<string, string, bool>? startProcess = null)
             : base(powerShellContextService, powerShellCommandService, loggingService,
                   sessionManager, navigationService, errorHandlingService, validationService, sharedStateService, dialogService, auditLog, translationService)
         {
             _userPreferences = userPreferences;
-            UseStoredProfile(profiles, identityGuard, tenantAsCode, graphAuthentication);
+            _accessMode = accessMode ?? PhoneDesk.Operations.TenantAccessMode.ReadWrite;
+            _installation = installation;
+            _startProcess = startProcess ?? StartProcess;
+            // A read-only window works for another tenant: the profile that was in use belongs to
+            // the customer of the window that changes, with its configuration and expected tenant.
+            if (!IsReadOnly)
+            {
+                UseStoredProfile(profiles, identityGuard, tenantAsCode, graphAuthentication);
+            }
             if (_sharedStateService is System.ComponentModel.INotifyPropertyChanged notifying)
             {
                 notifying.PropertyChanged += (_, e) =>

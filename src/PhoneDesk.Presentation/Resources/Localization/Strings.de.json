@@ -1545,5 +1545,13 @@
   "DayThursday": "Donnerstag",
   "DayFriday": "Freitag",
   "DaySaturday": "Samstag",
-  "DaySunday": "Sonntag"
+  "DaySunday": "Sonntag",
+  "MainWindowTitleReadOnly": "PhoneDesk (nur Lesen)",
+  "MainReadOnlyBadge": "NUR LESEN",
+  "MainReadOnlyBanner": "Dieses Fenster liest einen Mandanten nur. Es kann ihn nicht ändern.",
+  "MainReadOnlyWindowOpenedLog": "Ein Fenster nur zum Lesen wurde geöffnet",
+  "MainReadOnlyWindowFailedLog": "Das Fenster nur zum Lesen konnte nicht geöffnet werden: {error}",
+  "SettingsReadOnlyWindowTitle": "Fenster nur zum Lesen",
+  "SettingsReadOnlyWindowDescription": "Öffnet ein zweites PhoneDesk-Fenster mit eigener Anmeldung. Es liest einen Mandanten nur und kann ihn nicht ändern. Verwenden Sie es für einen Mandanten, der unverändert bleiben muss, zum Beispiel die Quelle einer Migration.",
+  "SettingsReadOnlyWindowOpen": "Fenster nur zum Lesen öffnen"
 }

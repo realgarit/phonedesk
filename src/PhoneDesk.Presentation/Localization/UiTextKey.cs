@@ -1550,4 +1550,12 @@ public enum UiTextKey
     DayFriday,
     DaySaturday,
     DaySunday,
+    MainWindowTitleReadOnly,
+    MainReadOnlyBadge,
+    MainReadOnlyBanner,
+    MainReadOnlyWindowOpenedLog,
+    MainReadOnlyWindowFailedLog,
+    SettingsReadOnlyWindowTitle,
+    SettingsReadOnlyWindowDescription,
+    SettingsReadOnlyWindowOpen,
 }

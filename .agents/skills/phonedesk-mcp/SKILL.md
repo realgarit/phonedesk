@@ -36,6 +36,10 @@ clients. Read `docs/mcp-server.md` for what the server does and how users connec
 2. Add the method to a class in `src/PhoneDesk.Mcp/Tools` with `[McpServerTool]` and a
    `[Description]` on the method and on every parameter. Names are `snake_case`.
 3. Set the hints: `ReadOnly = true` for reads; `Destructive = true` only for `delete_*` tools.
+   `ReadOnly = true` is also the list of a read-only server (`PHONEDESK_MCP_READ_ONLY`,
+   `McpToolCatalog`): give it only to a tool that changes no tenant, no configuration and no
+   profile. A new read script must pass `ReadOnlyScriptCheck`; add it to
+   `ReadOnlyScriptCheckTests.ReadScripts`. A new changing script goes to `ChangeScripts` there.
 4. Describe the two-call plan flow in the description of a changing tool (reuse `ChangeNote`).
 5. Add a test in `PhoneDesk.IntegrationTests/Mcp/McpToolTests.cs` using `McpTestHost`.
 6. Add the tool to the table in `docs/mcp-server.md` and, when it must exist in every release,

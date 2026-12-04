@@ -85,7 +85,7 @@ internal sealed class TenantReadTools
         });
 
     [McpServerTool(Name = "list_call_queues", ReadOnly = true, Idempotent = true, OpenWorld = true)]
-    [Description("Lists call queues with routing method, agent alert time, the number of direct agents, their agent groups and their resource accounts. Read-only.")]
+    [Description("Lists call queues with routing method, agent alert time, the number of agents (directAgentCount: the users set on the queue and the group members Teams lists as its agents; Teams lists group members some time after a change), their agent groups and their resource accounts. Read-only.")]
     public Task<string> ListCallQueues(
         [Description("Only call queues whose name, identity or routing method contains this text.")] string? search = null,
         [Description("Maximum number of rows (default 50, at most 500).")] int limit = DefaultLimit,

@@ -62,7 +62,8 @@ public static class SimulatedMigrationTarget
     public static async Task AssertExpectedStateAsync(IPowerShellContextService tenant)
     {
         var actual = await SummaryAsync(tenant);
-        Assert.True(string.Equals(ExpectedState, actual, StringComparison.Ordinal), "The target holds:\n" + actual);
+        // A checkout with CRLF line endings (Git for Windows on a CI runner) puts \r\n into the raw string.
+        Assert.True(string.Equals(ExpectedState.ReplaceLineEndings("\n"), actual, StringComparison.Ordinal), "The target holds:\n" + actual);
     }
 
     private static string Command(string name, params string[] parameters)

@@ -77,7 +77,9 @@ public sealed class ReadOnlyScriptCheckTests
             { "migration: schedules", MigrationExport.GetReadSchedulesCommand() },
             { "migration: resource accounts", MigrationExport.GetReadResourceAccountsCommand(new[] { AaId }) },
             { "migration: users and groups", MigrationExport.GetReadDirectoryCommand(new[] { AaId }, new[] { AaId }, new[] { AaId }) },
-            { "migration: audio files", MigrationExport.GetDownloadAudioCommand(new[] { ("audio-1", AudioFiles.AutoAttendant, Path.Combine(Path.GetTempPath(), "audio-1.wav")) }) }
+            { "migration: audio files", MigrationExport.GetDownloadAudioCommand(new[] { ("audio-1", AudioFiles.AutoAttendant, Path.Combine(Path.GetTempPath(), "audio-1.wav")) }) },
+            { "migration import: target tenant", MigrationImport.GetReadTargetTenantCommand() },
+            { "migration import: target objects", MigrationImport.GetReadTargetObjectsCommand(new[] { "anna@fabrikam.com" }, new[] { "Support" }, new[] { "Main AA" }, new[] { "Support CQ" }, new[] { "After Hours" }) }
         };
     }
 
@@ -159,6 +161,14 @@ public sealed class ReadOnlyScriptCheckTests
             TestShared.SimulatedTenant.PhoneTenant, PhoneNumbers.GetCheckCommand(TestShared.SimulatedTenant.AnnaNumber, TestShared.SimulatedTenant.Ben)));
         scripts.Add("move a number", PhoneNumbers.GetChangeCommand(PhoneNumbers.AssessAssign(number, TestShared.SimulatedTenant.AnnaNumber, null, allowReassign: true)));
         scripts.Add("unassign a number", PhoneNumbers.GetChangeCommand(PhoneNumbers.AssessUnassign(number, TestShared.SimulatedTenant.AnnaNumber)));
+
+        var package = new MigrationPackageDocument
+        {
+            Source = new MigrationSourceTenant { TenantId = "0a000000-0000-4000-8000-000000000001" },
+            CallQueues = new[] { new MigrationCallQueue { Id = "c1000000-0000-4000-8000-000000000001", Name = "Support CQ" } }
+        };
+        scripts.Add("migration import", MigrationImport.GetApplyCommand(MigrationImport.Compare(
+            package, Path.GetTempPath(), new MigrationTarget { TenantId = Tenant }, new MigrationImportOptions())));
         return scripts;
     }
 

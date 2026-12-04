@@ -107,6 +107,61 @@ namespace PhoneDesk.Tests
             return new MigrationExportResult(folder, Path.Combine(folder, MigrationPackage.FileName), document);
         }
 
+        private const string SampleImportFolder = @"C:\Users\admin\Documents\Migration\phonedesk-migration-11111111-20261204T101500Z";
+
+        /// <summary>The comparison of a package of an invented tenant with an invented target. Blocked: a name is taken and no domain map is given.</summary>
+        private static MigrationImportPlan SampleImportPlan(bool blocked)
+        {
+            static MigrationCallTarget Target(string id, string type) => new() { Id = id, Type = type };
+            const string main = "a1000000-0000-4000-8000-000000000001";
+            const string support = "c1000000-0000-4000-8000-000000000001";
+            const string sales = "c2000000-0000-4000-8000-000000000002";
+            var document = new MigrationPackageDocument
+            {
+                Source = new MigrationSourceTenant { TenantId = "11111111-2222-3333-4444-555555555555", Name = "Contoso AG", Domains = new[] { "contoso.com" } },
+                AutoAttendants = new[]
+                {
+                    new MigrationAutoAttendant
+                    {
+                        Id = main, Name = "Contoso Hauptnummer", LanguageId = "de-CH", TimeZoneId = "W. Europe Standard Time",
+                        DefaultCallFlow = new MigrationCallFlow { Id = "f1", Name = "Default", Menu = new MigrationMenu { Options = new[] { new MigrationMenuOption { Action = "TransferCallToTarget", DtmfResponse = "Tone1", CallTarget = Target(support, "ConfigurationEndpoint") }, new MigrationMenuOption { Action = "TransferCallToTarget", DtmfResponse = "Tone2", CallTarget = Target("b9000000-0000-4000-8000-000000000009", "User") } } } },
+                        CallFlows = new[] { new MigrationCallFlow { Id = "f2", Name = "Geschlossen" } },
+                        CallHandlingAssociations = new[] { new MigrationCallHandlingAssociation { Type = "AfterHours", ScheduleId = "51000000-0000-4000-8000-000000000001", CallFlowId = "f2" } },
+                        ResourceAccountIds = new[] { "e1000000-0000-4000-8000-000000000001" }
+                    },
+                    new MigrationAutoAttendant { Id = "a2000000-0000-4000-8000-000000000002", Name = "Contoso Nachtschaltung", DefaultCallFlow = new MigrationCallFlow { Id = "f3", Name = "Default" } }
+                },
+                CallQueues = new[]
+                {
+                    new MigrationCallQueue { Id = support, Name = "Contoso Support", DistributionLists = new[] { "d1000000-0000-4000-8000-000000000001" }, ResourceAccountIds = new[] { "e2000000-0000-4000-8000-000000000002" } },
+                    new MigrationCallQueue { Id = sales, Name = "Contoso Verkauf Innendienst Zürich und Ostschweiz" }
+                },
+                ResourceAccounts = new[]
+                {
+                    new MigrationResourceAccount { Id = "e1000000-0000-4000-8000-000000000001", UserPrincipalName = "raaa-contoso-main-reception@contoso.com", DisplayName = "Contoso Hauptnummer", ApplicationId = MigrationPackage.AutoAttendantApplicationId, UsageLocation = "CH", Licenses = new[] { new MigrationLicense("sku", MigrationImport.PhoneSystemSku) } },
+                    new MigrationResourceAccount { Id = "e2000000-0000-4000-8000-000000000002", UserPrincipalName = "racq-contoso-support@contoso.com", DisplayName = "Contoso Support", ApplicationId = MigrationPackage.CallQueueApplicationId, UsageLocation = "CH", Licenses = new[] { new MigrationLicense("sku", MigrationImport.PhoneSystemSku) } }
+                },
+                Schedules = new[] { new MigrationSchedule { Id = "51000000-0000-4000-8000-000000000001", Name = "Contoso Öffnungszeiten", Type = "WeeklyRecurrence" } },
+                Groups = new[] { new MigrationGroup { Id = "d1000000-0000-4000-8000-000000000001", Found = true, DisplayName = "Contoso Support Team", MailNickname = "support", MemberIds = new[] { "b1000000-0000-4000-8000-000000000001" } } },
+                Users = new[]
+                {
+                    new MigrationUser { Id = "b1000000-0000-4000-8000-000000000001", Found = true, UserPrincipalName = "anna.muster@contoso.com" },
+                    new MigrationUser { Id = "b9000000-0000-4000-8000-000000000009", Found = true, UserPrincipalName = "beat.beispiel@contoso.com" }
+                },
+                OpenPoints = new[] { new MigrationOpenPoint(MigrationPackage.PhoneNumberNotCopied, MigrationPackage.ResourceAccountType, "e1000000-0000-4000-8000-000000000001", "raaa-contoso-main-reception@contoso.com", "+41441110000") }
+            };
+            var target = new MigrationTarget
+            {
+                TenantId = "66666666-7777-8888-9999-000000000000",
+                Name = "Fabrikam AG",
+                Domains = new() { "fabrikam.com", "fabrikam.onmicrosoft.com" },
+                Skus = new() { new MigrationTargetSku { SkuId = "sku", SkuPartNumber = MigrationImport.PhoneSystemSku, Enabled = 1, Consumed = 0 } },
+                Users = new() { new MigrationTargetUser { Upn = "anna.muster@fabrikam.com", Found = true, Id = "71000000-0000-4000-8000-000000000001" } },
+                Attendants = blocked ? new() { new MigrationTargetNamed { Name = "Contoso Hauptnummer", Ids = new() { "7b000000-0000-4000-8000-000000000001" } } } : new()
+            };
+            return MigrationImport.Compare(document, SampleImportFolder, target, MigrationImportOptions.Parse(null, blocked ? null : "contoso.com=fabrikam.com"));
+        }
+
         private static readonly Shot[] Shots =
         {
             new("Welcome", true, "navigation-closed-Welcome-en.png", "navigation-closed-Welcome-en"),
@@ -266,6 +321,11 @@ namespace PhoneDesk.Tests
             new("Migration", true, "migration-package-en.png", "ready-migration-package"),
             new("Migration", true, "migration-package-de.png", "ready-migration-package-de"),
             new("Migration", false, "migration-package-light-de.png", "ready-migration-package-de"),
+            new("Migration", true, "migration-import-en.png", "ready-migration-import"),
+            new("Migration", true, "migration-import-de.png", "ready-migration-import-de"),
+            new("Migration", true, "migration-import-blocked-en.png", "ready-migration-import-blocked"),
+            new("Migration", true, "migration-import-blocked-de.png", "ready-migration-import-blocked-de"),
+            new("Migration", false, "migration-import-light-de.png", "ready-migration-import-de"),
             new("Migration", true, "migration-readonly-package-en.png", "readonly-migration-package-en"),
             new("Migration", true, "migration-readonly-package-de.png", "readonly-migration-package-de"),
             new("Wizard", true, "setup-wizard-pending-run.png", "ready-pending-run"),
@@ -1432,6 +1492,12 @@ namespace PhoneDesk.Tests
 
                 case MigrationViewModel migration when scenario.Contains("migration-package", StringComparison.Ordinal):
                     migration.ShowPackageForDisplay(SampleMigrationPackage());
+                    break;
+
+                case MigrationViewModel migration when scenario.Contains("migration-import", StringComparison.Ordinal):
+                    var blocked = scenario.Contains("-blocked", StringComparison.Ordinal);
+                    migration.DomainMap = blocked ? string.Empty : "contoso.com=fabrikam.com";
+                    migration.ShowComparisonForDisplay(SampleImportPlan(blocked), SampleImportFolder);
                     break;
 
                 case PhoneNumbersViewModel phoneNumbers when scenario.StartsWith("phonenumbers-", StringComparison.Ordinal) && !scenario.Contains("-empty-", StringComparison.Ordinal):

@@ -38,6 +38,13 @@
                                 <TextBlock Text="{loc:Translate Key=MigrationExportAction}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
+                        <Button Name="ImportButton" Command="{Binding ChooseImportPackageCommand}" Classes="IconText" Margin="0,0,12,8"
+                                IsEnabled="{Binding IsConnected}" IsVisible="{Binding CanImport}">
+                            <StackPanel Orientation="Horizontal">
+                                <fi:SymbolIcon Symbol="ArrowImport"/>
+                                <TextBlock Text="{loc:Translate Key=MigrationImportAction}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                         <Button Command="{Binding OpenReadinessCommand}" Classes="IconText" Margin="0,0,12,8" IsVisible="{Binding ShowConnectHint}">
                             <StackPanel Orientation="Horizontal">
                                 <fi:SymbolIcon Symbol="ArrowRight"/>
@@ -96,6 +103,102 @@
                                                         <TextBlock Text="{Binding ObjectName}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                                     </StackPanel>
                                                     <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" FontSize="13"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- The comparison of a package with the connected tenant, and the action that creates it. -->
+                <ScrollViewer Grid.Row="1" Name="ImportResult" Margin="24,0,12,8" IsVisible="{Binding HasComparison}"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="10" Margin="0,0,12,0">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding ImportRoute}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <SelectableTextBlock Text="{Binding ImportFolder}" FontSize="12" TextWrapping="Wrap"
+                                                 Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+
+                        <WrapPanel Orientation="Horizontal" IsEnabled="{Binding !IsBusy}">
+                            <TextBox Name="NamePrefixBox" Text="{Binding NamePrefix}" Width="220" Margin="0,0,12,8"
+                                     Watermark="{loc:Translate Key=MigrationNamePrefixWatermark}"/>
+                            <TextBox Name="DomainMapBox" Text="{Binding DomainMap}" Width="340" Margin="0,0,12,8"
+                                     Watermark="{loc:Translate Key=MigrationDomainMapWatermark}"/>
+                            <Button Command="{Binding CompareCommand}" Classes="IconText" Margin="0,0,12,8">
+                                <StackPanel Orientation="Horizontal">
+                                    <fi:SymbolIcon Symbol="ArrowClockwise"/>
+                                    <TextBlock Text="{loc:Translate Key=MigrationCompareAction}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Name="CreateButton" Command="{Binding CreateCommand}" Classes="accent IconText" Margin="0,0,12,8"
+                                    IsEnabled="{Binding CanCreate}">
+                                <StackPanel Orientation="Horizontal">
+                                    <fi:SymbolIcon Symbol="Add"/>
+                                    <TextBlock Text="{loc:Translate Key=MigrationCreateAction}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+
+                        <ItemsControl ItemsSource="{Binding ImportCounts}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Classes="sunken" Padding="10,5" Margin="0,0,8,8">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="{Binding Value}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Border Classes="sunken" Padding="16" IsVisible="{Binding HasImportPoints}">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="{Binding ImportPointsHeader}" FontWeight="SemiBold"/>
+                                <ItemsControl Name="ImportPointList" ItemsSource="{Binding ImportPoints}" Margin="0,6,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="0,8">
+                                                <Grid ColumnDefinitions="240,*" ColumnSpacing="16">
+                                                    <StackPanel Grid.Column="0" Spacing="2">
+                                                        <TextBlock Text="{Binding ObjectType}" FontSize="12"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                        <TextBlock Text="{Binding ObjectName}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" FontSize="13"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="sunken" Padding="16">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="{Binding ImportItemsHeader}" FontWeight="SemiBold"/>
+                                <ItemsControl Name="ImportItemList" ItemsSource="{Binding ImportItems}" Margin="0,6,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="0,6">
+                                                <Grid ColumnDefinitions="200,*,Auto" ColumnSpacing="16">
+                                                    <TextBlock Grid.Column="0" Text="{Binding ObjectType}" FontSize="12" VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Action}" FontSize="12" VerticalAlignment="Center"
+                                                               IsVisible="{Binding !IsBlocked}"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Action}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource SystemFillColorCriticalBrush}" IsVisible="{Binding IsBlocked}"/>
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>

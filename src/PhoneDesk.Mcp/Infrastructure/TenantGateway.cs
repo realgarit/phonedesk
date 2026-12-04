@@ -82,8 +82,16 @@ internal sealed class TenantGateway
     {
         if (!_connection.IsReady)
         {
-            throw new InvalidOperationException(
-                "Not connected. Run check_modules, connect_teams and connect_graph first.");
+            // A sign-in of another profile, or connections that could not be read: say that, not
+            // only "not connected", so the client knows why a sign-in is needed again.
+            var signIns = _connection.Identity.Problems
+                .Where(problem => problem.Code is TenantIdentity.TeamsSignInOfOtherProfile
+                    or TenantIdentity.GraphSignInOfOtherProfile or TenantIdentity.IdentityUnknown)
+                .Select(problem => problem.Message)
+                .ToList();
+            throw new InvalidOperationException(signIns.Count > 0
+                ? "Nothing is sent to the tenant: " + string.Join(" ", signIns) + " Use connect_teams and connect_graph for the profile in use."
+                : "Not connected. Run check_modules, connect_teams and connect_graph first.");
         }
 
         // Connected to another tenant than expected, or to two tenants: no read and no change.

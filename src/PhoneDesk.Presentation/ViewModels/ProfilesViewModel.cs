@@ -28,9 +28,11 @@ namespace PhoneDesk.ViewModels
     /// <summary>
     /// The customers of an operator as named profiles. A profile holds the expected tenant, the
     /// account and the configuration of one customer. A switch saves the configuration of the
-    /// profile that was active, loads the one of the new profile, sets the expected tenant, and signs
-    /// out, so the next sign-in is checked against the new customer. The rules come from
-    /// <see cref="TenantProfileService"/>, the same code the MCP server uses.
+    /// profile that was active, loads the one of the new profile and sets the expected tenant.
+    /// Microsoft Teams and Microsoft Graph keep one sign-in for the whole application, so a sign-in
+    /// made for another profile is not used: the operator signs in for the profile in use. The rules
+    /// come from <see cref="TenantProfileService"/> and <see cref="ProfileSession"/>, the same code
+    /// the MCP server uses.
     /// </summary>
     public partial class ProfilesViewModel : ViewModelBase
     {
@@ -169,7 +171,8 @@ namespace PhoneDesk.ViewModels
 
         /// <summary>
         /// Switches to the selected profile: saves the configuration of the profile in use, loads the
-        /// one of the selected profile, sets the expected tenant, and signs out of both services.
+        /// one of the selected profile, sets the expected tenant, and checks whether the sign-ins in
+        /// place were made for the selected profile.
         /// </summary>
         [RelayCommand]
         private Task SwitchAsync() => RunBusyAsync(async () =>
@@ -206,18 +209,37 @@ namespace PhoneDesk.ViewModels
             }
 
             Use(profile);
-            await UseSessionAsync(profile);
+            var state = await UseSessionAsync(profile);
             Refresh(profile.Id);
             var tenant = string.IsNullOrWhiteSpace(_sessionManager.TenantName) ? _sessionManager.TenantId : _sessionManager.TenantName;
-            StatusMessage = _sessionManager.TeamsConnected && _sessionManager.GraphConnected
-                ? GetText(
+            if (!state.IdentityRead)
+            {
+                StatusMessage = GetText(
+                    UiTextKey.ProfilesSwitchedUnknownStatus,
+                    "Now using '{name}'. Its configuration is loaded. PhoneDesk could not read the connections. Nothing is sent to a tenant until you sign in on the Readiness Check page.",
+                    new Dictionary<string, object?> { ["name"] = profile.Name });
+            }
+            else if (state.HasSignInOfOtherProfile)
+            {
+                StatusMessage = GetText(
+                    UiTextKey.ProfilesSwitchedOtherSignInStatus,
+                    "Now using '{name}'. Its configuration is loaded. Microsoft Teams and Microsoft Graph keep one sign-in for the whole application, and the sign-in in place was made for another profile ({tenant}). Nothing is sent to a tenant until you sign in for this profile on the Readiness Check page.",
+                    new Dictionary<string, object?> { ["name"] = profile.Name, ["tenant"] = state.OtherTeamsTenant ?? state.OtherGraphAccount });
+            }
+            else if (state.TeamsConnected && state.GraphConnected)
+            {
+                StatusMessage = GetText(
                     UiTextKey.ProfilesSwitchedConnectedStatus,
-                    "Now using '{name}'. Its configuration is loaded, and its connections from earlier are in use again (tenant: {tenant}).",
-                    new Dictionary<string, object?> { ["name"] = profile.Name, ["tenant"] = tenant })
-                : GetText(
+                    "Now using '{name}'. Its configuration is loaded. The sign-ins in place were made for this profile and are in use (tenant: {tenant}).",
+                    new Dictionary<string, object?> { ["name"] = profile.Name, ["tenant"] = tenant });
+            }
+            else
+            {
+                StatusMessage = GetText(
                     UiTextKey.ProfilesSwitchedStatus,
                     "Now using '{name}'. Its configuration is loaded. Sign in on the Readiness Check page; the sign-in is checked against the expected organization.",
                     new Dictionary<string, object?> { ["name"] = profile.Name });
+            }
         }, nameof(SwitchAsync));
 
         /// <summary>Writes the configuration that is on the Configuration page now into the profile in use.</summary>
@@ -278,12 +300,12 @@ namespace PhoneDesk.ViewModels
         }
 
         /// <summary>
-        /// Takes up the PowerShell session and the Graph sign-in of the profile. Each profile keeps
-        /// its own while the application runs, so the connections of one customer are never used for
-        /// another, and a switch back needs no new sign-in. The state of the connections is read from
-        /// the session; what was read from the tenant before and the progress of a setup are forgotten.
+        /// Takes up the PowerShell session and the Graph sign-in client of the profile. Microsoft
+        /// Teams and Microsoft Graph keep one sign-in for the whole application: the sign-in in place
+        /// counts only when this profile made it, so the connections of one customer are never used
+        /// for another. What was read from the tenant before and the progress of a setup are forgotten.
         /// </summary>
-        private async Task UseSessionAsync(TenantProfile profile)
+        private async Task<ProfileSessionState> UseSessionAsync(TenantProfile profile)
         {
             if (_sharedStateService is not null)
             {
@@ -291,7 +313,7 @@ namespace PhoneDesk.ViewModels
                 _sharedStateService.SetupRun = null;
             }
 
-            await ProfileSession.UseAsync(
+            return await ProfileSession.UseAsync(
                 profile.Id, _powerShellContextService, _graphAuthentication, _sessionManager, _identityGuard ?? new TenantIdentityGuard(),
                 async script =>
                 {

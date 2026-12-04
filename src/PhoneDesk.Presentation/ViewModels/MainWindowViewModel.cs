@@ -695,6 +695,8 @@ namespace PhoneDesk.ViewModels
                 }
 
                 identityGuard?.SetExpectation(active.ExpectedTenant, active.ExpectedAccount);
+                // The sign-ins of this run are counted for the profile in use.
+                identityGuard?.UseProfile(active.Id);
                 _sharedStateService.ActiveProfileLabel = active.Name;
                 // The sessions are named after the profiles, so the first one belongs to the profile in use.
                 _powerShellContextService.UseSession(active.Id);

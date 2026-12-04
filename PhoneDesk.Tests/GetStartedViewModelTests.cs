@@ -41,6 +41,8 @@ namespace PhoneDesk.Tests
                     });
             harness.SessionManager.SetupGet(session => session.ModulesChecked).Returns(true);
             var guard = new PhoneDesk.Operations.TenantIdentityGuard();
+            // Microsoft Graph was connected before, by the same profile.
+            guard.AcceptGraphSignIn();
             var vm = CreateViewModel(harness, guard);
             vm.ModulesChecked = true;
             vm.GraphConnected = true;

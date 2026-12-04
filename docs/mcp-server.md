@@ -162,21 +162,42 @@ sign-ins must reach, the sign-in account, and the configuration of that customer
 - `save_profile` saves the current configuration as a profile, or updates one.
 - `switch_profile` saves the current configuration into the profile that was in use, loads the
   configuration of the other profile, sets the expected organization and account, clears the
-  Guided Setup progress, and takes up the profile's own PowerShell session and Graph sign-in.
-  Each profile keeps its connections while the server runs, so a switch back needs no new
-  sign-in, and the connections of one customer are never used for another. A profile without a
-  connection signs in with `connect_teams` and `connect_graph`; a sign-in that reaches another
-  organization than the profile expects blocks every read and change.
+  Guided Setup progress, and takes up the profile's own PowerShell session.
 - `remove_profile` removes a profile from this computer. No tenant is touched.
+
+**One sign-in for the whole server.** The Microsoft Teams and Microsoft Graph PowerShell modules
+keep their sign-in for the process, not for a PowerShell session. A profile has its own session
+(its variables), but after a switch the sign-in in place is the last one that was made, whatever
+profile made it. The server records which profile made each sign-in:
+
+- A sign-in the profile in use did not make is not used. `switch_profile` returns it in
+  `signInOfOtherProfile`, the profile is not connected, and every read and change is refused with
+  "Nothing is sent to the tenant" until `connect_teams` and `connect_graph` ran for this profile.
+  This also holds for a profile that names no expected organization.
+- So expect a new sign-in after most switches. Only when nobody signed in since the profile made
+  its sign-ins (for example a switch to another profile and straight back) are they still in
+  place and in use.
+- Two profiles of the same tenant and the same account use the same sign-in.
+- When the connections cannot be read after a switch, nothing is sent until a sign-in or a
+  `disconnect`.
+- `disconnect` signs the whole server out, for every profile.
+- A sign-in that reaches another organization than the profile expects blocks every read and
+  change, as before.
+
+To read one tenant while you work in another, start a second server in read-only mode (see "A
+read-only server for a tenant that must not change"): a second process has its own sign-ins.
 
 Every plan of a change names the tenant it is for (`tenant`). A profile holds no password and no
 token; the sessions and sign-ins live in memory only and end with the server.
 
 `restart_sign_in teams` gives up a Microsoft Teams sign-in that hangs: the PowerShell session that
 holds it is replaced by a new one. Both connections of that session are lost; connect Teams and
-then Graph again (the Graph sign-in is usually silent). The desktop app has the same on its
-**Profiles** page, shows the profile in use in the sidebar, and names the tenant in the title of
-every confirmation.
+then Graph again (the Graph sign-in is usually silent). A sign-in that was given up can still be
+finished in its old browser window and then replaces the Teams sign-in of the server: no profile
+counts a Teams sign-in as its own after a restart, so sign in again and do not finish the old
+window. The desktop app has the same profiles on its **Profiles** page and the same rule for
+sign-ins on its **Readiness Check** page, shows the profile in use in the sidebar, and names the
+tenant in the title of every confirmation.
 
 ### Changing a call queue or an auto attendant that exists
 

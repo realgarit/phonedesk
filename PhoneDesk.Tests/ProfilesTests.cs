@@ -10,7 +10,7 @@ namespace PhoneDesk.Tests
 {
     /// <summary>
     /// Customer profiles: a switch keeps what the operator entered for the customer before, loads
-    /// the other customer, and leaves no connection to the first one.
+    /// the other customer, and does not use a sign-in that was made for the first one.
     /// </summary>
     public sealed class ProfilesTests : IDisposable
     {
@@ -124,8 +124,8 @@ namespace PhoneDesk.Tests
             Assert.Equal("contoso", _variables.Customer);
             Assert.Equal("contoso.com", _guard.Expectation.Tenant);
             Assert.Null(_guard.Expectation.Account);
-            // The profile has its own PowerShell session: the connection of the customer before is
-            // not used, and it is not signed out either, so a switch back finds it again.
+            // The profile has its own PowerShell session. Nobody is signed out by the switch; whether
+            // the sign-in in place counts is decided by who made it.
             var contosoId = _profiles.Find("Contoso")!.Id;
             _harness.PowerShellContextService.Verify(host => host.UseSession(contosoId), Times.Once);
             Assert.DoesNotContain("DISCONNECT TEAMS", _scripts);
@@ -142,6 +142,35 @@ namespace PhoneDesk.Tests
             Assert.Equal("fabrikam", _variables.Customer);
             Assert.Equal("admin@fabrikam.com", _guard.Expectation.Account);
             Assert.Contains("hotline", _profiles.Find("Contoso")!.ConfigurationJson);
+        }
+
+        [Fact]
+        public async Task Switch_SaysWhenTheSignInInPlaceWasMadeForAnotherProfile()
+        {
+            // Another customer signed in earlier in this run of the app, and the modules keep that
+            // sign-in for the whole application: the session of the new profile reads it too.
+            _harness.PowerShellContextService
+                .Setup(p => p.ExecuteCommandWithDetailsAsync(
+                    It.Is<string>(script => script.Contains("PDIDENTITY_JSON", StringComparison.Ordinal)),
+                    It.IsAny<Dictionary<string, string>?>(), It.IsAny<IProgress<PowerShellProgress>?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PowerShellExecutionResult
+                {
+                    Output = "PDIDENTITY_JSON: {\"teamsTenantId\":\"11111111-1111-1111-1111-111111111111\",\"teamsTenantName\":\"Contoso AG\",\"teamsDomains\":[\"contoso.com\"],\"graphTenantId\":\"11111111-1111-1111-1111-111111111111\",\"graphAccount\":\"admin@contoso.com\"}"
+                });
+            var page = Page();
+            // The profile names no organization: only the record of who signed in can stop it.
+            page.ProfileName = "Fabrikam";
+            page.CreateCommand.Execute(null);
+            page.SelectedProfile = page.Profiles.Single();
+
+            await page.SwitchCommand.ExecuteAsync(null);
+
+            Assert.Contains("was made for another profile (Contoso AG)", page.StatusMessage);
+            Assert.Equal(
+                new[] { TenantIdentity.TeamsSignInOfOtherProfile, TenantIdentity.GraphSignInOfOtherProfile },
+                _guard.Problems.Select(problem => problem.Code));
+            _harness.SessionManager.Verify(session => session.UpdateTeamsConnection(true), Times.Never);
+            _harness.SessionManager.Verify(session => session.UpdateGraphConnection(true, It.IsAny<string?>()), Times.Never);
         }
     }
 }

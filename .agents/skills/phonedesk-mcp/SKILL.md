@@ -29,6 +29,12 @@ clients. Read `docs/mcp-server.md` for what the server does and how users connec
    `{ "success": false, "error": "..." }`; they do not throw.
 7. **A tool that reads or writes a file** takes the path from an AI client. Read only through
    `McpFiles.ReadJsonFile`; write only inside `McpEnvironment` folders.
+8. **A sign-in belongs to the profile that made it.** The Teams and Graph modules keep one
+   sign-in for the whole process, whatever PowerShell session a command runs in. Code that
+   connects calls `TenantIdentityGuard.AcceptTeamsSignIn` or `AcceptGraphSignIn` before it reads
+   the identity; code that signs out or gives up a sign-in calls `ForgetSignIns`. Never set a
+   connection from an identity read alone: a profile is taken into use only through
+   `ProfileSession.UseAsync`, in both heads.
 
 ## Adding a tool
 

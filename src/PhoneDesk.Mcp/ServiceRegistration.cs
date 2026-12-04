@@ -68,6 +68,8 @@ internal static class ServiceRegistration
                 provider.GetRequiredService<PhoneDesk.Operations.TenantProfileService>().Active is { } active)
             {
                 guard.SetExpectation(active.ExpectedTenant, active.ExpectedAccount);
+                // The sign-ins of this run are counted for the profile in use.
+                guard.UseProfile(active.Id);
                 // The sessions are named after the profiles, so the first one belongs to the profile in use.
                 provider.GetRequiredService<IPowerShellContextService>().UseSession(active.Id);
                 provider.GetRequiredService<IMsalGraphAuthenticationService>().UseProfile(active.Id);

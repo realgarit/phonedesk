@@ -77,7 +77,7 @@ internal sealed class ProfileTools
         });
 
     [McpServerTool(Name = "switch_profile", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
-    [Description("Switches to another customer profile. It saves the current configuration into the profile that was in use, loads the configuration of the named profile, sets the organization and account the sign-ins must reach, clears the Guided Setup progress, and takes up the profile's own PowerShell session and sign-in. Each profile keeps its connections while the server runs: switching back to a profile that was signed in earlier needs no new sign-in, and the connections of one customer are never used for another. The result says which connections the profile has; when it has none, sign in with connect_teams and connect_graph. A sign-in that reaches another organization than the profile expects blocks every read and change. The tenant of either customer is not changed.")]
+    [Description("Switches to another customer profile. It saves the current configuration into the profile that was in use, loads the configuration of the named profile, sets the organization and account the sign-ins must reach, clears the Guided Setup progress, and takes up the profile's own PowerShell session. Microsoft Teams and Microsoft Graph keep ONE sign-in for the whole server, not one for each profile: after a switch the sign-in in place is the last one that was made, and it is used only when this profile made it. A sign-in made for another profile is reported in signInOfOtherProfile and blocks every read and change until connect_teams and connect_graph ran for this profile. So expect a new sign-in after most switches, and tell the user before you switch. A sign-in that reaches another organization than the profile expects also blocks every read and change. To read one tenant while you change another, use a second PhoneDesk server in read-only mode. The tenant of either customer is not changed.")]
     public Task<string> Switch(
         [Description(ProfileDescription)] string profile,
         CancellationToken cancellationToken = default)
@@ -122,7 +122,7 @@ internal sealed class ProfileTools
             _connection.Identity.SetExpectation(active.ExpectedTenant, active.ExpectedAccount);
             _progress.Reset();
             _runs.Reset();
-            var session = await _connection.UseProfileSessionAsync(active.Id, cancellationToken);
+            var (session, state) = await _connection.UseProfileSessionAsync(active.Id, cancellationToken);
             var status = _connection.GetStatus();
             var problems = _connection.Identity.Problems;
             return new
@@ -132,10 +132,13 @@ internal sealed class ProfileTools
                 teamsConnected = status.TeamsConnected,
                 graphConnected = status.GraphConnected,
                 tenant = status.TenantName,
+                signInOfOtherProfile = state.HasSignInOfOtherProfile
+                    ? new { teamsTenant = state.OtherTeamsTenant, graphAccount = state.OtherGraphAccount }
+                    : null,
                 identityProblems = problems.Count == 0 ? null : problems.Select(problem => problem.Message),
-                next = status.TeamsConnected && status.GraphConnected
-                    ? "This profile's connections from earlier in this session are in use again. Check the tenant above with the user before any change."
-                    : "Sign in with connect_teams and connect_graph. The sign-ins are checked against the expected organization of this profile. " + session.Message,
+                next = status.TeamsConnected && status.GraphConnected && problems.Count == 0
+                    ? session.Message + " Check the tenant above with the user before any change."
+                    : session.Message + " The sign-ins are checked against the expected organization of this profile.",
                 expectedTenant = active.ExpectedTenant.Length == 0 ? null : active.ExpectedTenant,
                 expectedAccount = active.ExpectedAccount.Length == 0 ? null : active.ExpectedAccount
             };

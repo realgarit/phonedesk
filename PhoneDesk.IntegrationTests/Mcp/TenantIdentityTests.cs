@@ -89,7 +89,7 @@ public sealed class TenantIdentityTests
     [Fact]
     public async Task Server_SendsNothingWhileTheConnectionsAreNotTheExpectedOnes()
     {
-        using var host = new McpTestHost().Connected().Configured();
+        using var host = new McpTestHost().Connected().WithOwnSignIns().Configured();
         host.PowerShell.Respond(TenantIdentity.GetReadCommand(), Identity(Contoso, "Contoso AG", Contoso, "admin@contoso.com"));
         var session = host.Tool<SessionTools>();
 

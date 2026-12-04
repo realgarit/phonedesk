@@ -74,29 +74,51 @@ public sealed class BothHeadsEditTests
     }
 
     [Fact]
-    public async Task McpProfileSwitch_FindsTheSignInOfTheFirstCustomerAgain()
+    public async Task McpProfileSwitch_CountsOnlyTheSignInsTheProfileMade()
     {
         using var tenant = new SimulatedTenantPowerShell(SimulatedTenant.ProfileTenant);
-        using var host = new McpTestHost(powerShell: tenant).Connected().Configured();
-        var tools = host.Tool<ProfileTools>();
+        using var host = new McpTestHost(powerShell: tenant).Configured();
+        // The server's own connect calls run; only the script that opens a browser is replaced.
+        var commands = host.Get<PhoneDesk.Services.Interfaces.IPowerShellCommandService>();
+        tenant.StandIn(script => script == commands.GetConnectTeamsCommand(), SimulatedTenant.ConnectTeamsStandIn);
+        tenant.StandIn(script => script == commands.GetConnectGraphWithTokenCommand("test-token"), SimulatedTenant.ConnectGraphStandIn);
         var session = host.Get<PhoneDesk.Services.Interfaces.ISessionManager>();
-        tools.Save("Contoso", "contoso.com");
-        tools.Save("Fabrikam", "fabrikam.com");
+        session.UpdateModulesChecked(true);
+        var profiles = host.Tool<ProfileTools>();
+        profiles.Save("Contoso", "contoso.com");
+        profiles.Save("Fabrikam", "fabrikam.com");
+        profiles.Save("Northwind");
+        var signIn = host.Tool<SessionTools>();
+        var gateway = host.Get<PhoneDesk.Mcp.TenantGateway>();
 
-        await tools.Switch("Contoso", Cancellation);
-        SimulatedTenant.AssertNotSignedIn(session);
-        await SimulatedTenant.SignInAsync(tenant, "Contoso", Cancellation);
+        static void AssertDone(string toolResult)
+        {
+            var result = McpTestHost.Parse(toolResult);
+            Assert.False(result.TryGetProperty("error", out _), toolResult);
+            Assert.True(!result.TryGetProperty("success", out var success) || success.GetBoolean(), toolResult);
+        }
 
-        await tools.Switch("Fabrikam", Cancellation);
-        // The session of Fabrikam is new: the sign-in of Contoso is not used for it.
-        SimulatedTenant.AssertNotSignedIn(session);
-        await SimulatedTenant.SignInAsync(tenant, "Fabrikam", Cancellation);
-
-        var back = McpTestHost.Parse(await tools.Switch("Contoso", Cancellation));
-        Assert.False(back.TryGetProperty("error", out _), back.ToString());
-
-        SimulatedTenant.AssertBackOnContoso(
-            tenant, session, host.Get<PhoneDesk.Operations.TenantIdentityGuard>(),
+        await SimulatedTenant.RunProfileScenarioAsync(
+            tenant,
+            new ProfileHead(
+                session,
+                host.Get<PhoneDesk.Operations.TenantIdentityGuard>(),
+                Switch: async name => AssertDone(await profiles.Switch(name, Cancellation)),
+                ConnectTeams: async () => AssertDone(await signIn.ConnectTeams(cancellationToken: Cancellation)),
+                ConnectGraph: async () => AssertDone(await signIn.ConnectGraph(cancellationToken: Cancellation)),
+                ReadTenant: async () =>
+                {
+                    try
+                    {
+                        // Every tool of the server reads the tenant through this method.
+                        return (await gateway.ReadAsync(SimulatedTenant.TenantRead, "ReadTenant", Cancellation)).IsSuccess;
+                    }
+                    catch (InvalidOperationException refused)
+                    {
+                        Assert.Contains("Nothing is sent to the tenant", refused.Message);
+                        return false;
+                    }
+                }),
             host.Get<PhoneDesk.Operations.TenantProfileService>().Find("Contoso")!.Id);
     }
 

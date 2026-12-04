@@ -101,12 +101,45 @@ namespace PhoneDesk.ViewModels
                         UiTextKey.GetStartedIdentityUnexpectedAccount,
                         "You expected the account {expected}, but Microsoft Graph is signed in as {actual}.",
                         new Dictionary<string, object?> { ["expected"] = expectation.Account, ["actual"] = identity?.GraphAccount }),
+                    PhoneDesk.Operations.TenantIdentity.TeamsSignInOfOtherProfile => GetText(
+                        UiTextKey.GetStartedIdentityTeamsOtherProfile,
+                        "Microsoft Teams is signed in to {tenant}, but that sign-in was not made for the profile in use. Microsoft Teams keeps one sign-in for the whole application. Select Connect Teams to sign in again.",
+                        new Dictionary<string, object?>
+                        {
+                            ["tenant"] = string.IsNullOrWhiteSpace(identity?.TeamsTenantName) ? identity?.TeamsTenantId : identity?.TeamsTenantName
+                        }),
+                    PhoneDesk.Operations.TenantIdentity.GraphSignInOfOtherProfile => GetText(
+                        UiTextKey.GetStartedIdentityGraphOtherProfile,
+                        "Microsoft Graph is signed in as {account}, but that sign-in was not made for the profile in use. Microsoft Graph keeps one sign-in for the whole application. Select Connect Graph to sign in again.",
+                        new Dictionary<string, object?>
+                        {
+                            ["account"] = string.IsNullOrWhiteSpace(identity?.GraphAccount) ? identity?.GraphTenantId : identity?.GraphAccount
+                        }),
+                    PhoneDesk.Operations.TenantIdentity.IdentityUnknown => GetText(
+                        UiTextKey.GetStartedIdentityUnknown,
+                        "PhoneDesk could not read which organization the connections reach. Nothing is sent to a tenant until you sign in to Microsoft Teams and Microsoft Graph again."),
                     _ => problem.Message
                 }));
             }
         }
 
         public bool HasIdentityProblem => _identityGuard.Problems.Count > 0;
+
+        /// <summary>
+        /// True when the only thing wrong is that a sign-in in place was not made for the profile
+        /// in use, or could not be read: the operator signs in, and does not have to sign out first.
+        /// </summary>
+        private bool NeedsSignInForProfile
+        {
+            get
+            {
+                var problems = _identityGuard.Problems;
+                return problems.Count > 0 && problems.All(problem => problem.Code
+                    is PhoneDesk.Operations.TenantIdentity.TeamsSignInOfOtherProfile
+                    or PhoneDesk.Operations.TenantIdentity.GraphSignInOfOtherProfile
+                    or PhoneDesk.Operations.TenantIdentity.IdentityUnknown);
+            }
+        }
 
         partial void OnExpectedTenantChanged(string value)
         {
@@ -183,6 +216,10 @@ namespace PhoneDesk.ViewModels
             ? GetText(
                 UiTextKey.GetStartedSetupGuidanceReady,
                 "Your connections are ready. Continue to Configuration.")
+            : NeedsSignInForProfile
+                ? GetText(
+                    UiTextKey.GetStartedSetupGuidanceOtherProfile,
+                    "The sign-ins in place are not the ones of the profile in use. Connect to Microsoft Teams and Microsoft Graph for this profile.")
             : HasIdentityProblem
                 ? GetText(
                     UiTextKey.GetStartedSetupGuidanceIdentity,
@@ -434,6 +471,9 @@ namespace PhoneDesk.ViewModels
                         _sessionManager.ResetSession();
                         _sessionManager.UpdateModulesChecked(modulesChecked);
                         _identityGuard.ClearIdentity();
+                        // The sign-in that was given up can still finish and replace the one of the
+                        // whole application: no profile counts a Teams sign-in as its own any more.
+                        _identityGuard.ForgetSignIns(teams: true, graph: false);
                         RaiseIdentityChanged();
                         UpdateCanProceed();
                         SetSetupError(
@@ -496,6 +536,8 @@ namespace PhoneDesk.ViewModels
 
                 if (TeamsConnected)
                 {
+                    // The profile in use made this sign-in: what the identity read shows now is its own.
+                    _identityGuard.AcceptTeamsSignIn();
                     await RefreshIdentityAsync();
                 }
 
@@ -648,6 +690,7 @@ namespace PhoneDesk.ViewModels
                 _sessionManager.UpdateGraphConnection(GraphConnected, account);
                 if (GraphConnected)
                 {
+                    _identityGuard.AcceptGraphSignIn();
                     await RefreshIdentityAsync();
                 }
 
@@ -690,6 +733,8 @@ namespace PhoneDesk.ViewModels
                 TeamsConnected = false;
                 _sessionManager.UpdateTeamsConnection(false);
                 _identityGuard.ClearIdentity();
+                // The sign-out is for the whole application: no profile has a Teams sign-in after it.
+                _identityGuard.ForgetSignIns(teams: true, graph: false);
                 RaiseIdentityChanged();
                 LogLocalized(
                     UiTextKey.GetStartedDisconnectTeamsSuccessLog,
@@ -731,6 +776,7 @@ namespace PhoneDesk.ViewModels
                 GraphConnected = false;
                 _sessionManager.UpdateGraphConnection(false);
                 _identityGuard.ClearIdentity();
+                _identityGuard.ForgetSignIns(teams: false, graph: true);
                 RaiseIdentityChanged();
                 LogLocalized(
                     UiTextKey.GetStartedDisconnectGraphSuccessLog,

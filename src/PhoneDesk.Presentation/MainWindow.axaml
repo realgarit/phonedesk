@@ -242,6 +242,13 @@
                                 </StackPanel>
                             </ListBoxItem>
 
+                            <ListBoxItem Tag="Migration" Classes="nav" AutomationProperties.Name="{loc:Translate Key=MainNavigationMigration}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="12">
+                                    <fi:SymbolIcon Symbol="ArrowSwap"/>
+                                    <TextBlock Text="{loc:Translate Key=MainNavigationMigration}" FontSize="13" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ListBoxItem>
+
                             <ListBoxItem Tag="History" Classes="nav" AutomationProperties.Name="{loc:Translate Key=MainNavigationAuditLog}">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="12">
                                     <fi:SymbolIcon Symbol="History"/>

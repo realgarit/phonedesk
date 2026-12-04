@@ -56,6 +56,9 @@ internal sealed class McpEnvironment
 
     public string ExportDirectory => Path.Combine(DataDirectory, "exports");
 
+    /// <summary>Where migration packages are written: one folder per export.</summary>
+    public string MigrationDirectory => Path.Combine(DataDirectory, "migration");
+
     public string BackupDirectory(string tenantId) => Path.Combine(DataDirectory, "backups", SafeName(tenantId));
 
     private static string SafeName(string value)

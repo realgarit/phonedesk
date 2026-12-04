@@ -29,6 +29,7 @@ internal static class ServerInstructions
         1. session_status shows mode "readOnly". If not connected: check_modules, then connect_teams, then connect_graph. Each sign-in opens a browser window on the user's computer; tell the user before you call it. A connect call returns after about 45 seconds; when it reports waitingForSignIn, ask the user to finish in the browser and call it again. Ask the user which organization this server is for and pass it as expectedTenant: the server then reads who the connections are and reads nothing when it is another organization. Both sign-ins must use the same organization.
         2. To look at the tenant: tenant_overview, the list_* tools, tenant_details, holiday_call_handling, list_phone_numbers, run_health_check.
         3. To keep what was read: backup_tenant writes a snapshot file, export_tenant_report a readable report. Both are written to this computer, in the folder of this server.
+        4. For a migration to another tenant: export_migration_package writes the whole phone system with its audio files as a package folder. Tell the user where the folder is and report every open point: these are the things a person must decide. The package holds customer data.
 
         Say in every answer which tenant the values come from (tenant_identity). Do not use a value read here as if it were of another tenant. When the user asks for a change, say that this server is read-only and name the server that changes.
         """;

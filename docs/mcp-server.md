@@ -18,6 +18,7 @@ with the app; there is nothing extra to download.
 | Read the tenant | `tenant_overview`, `list_auto_attendants`, `list_call_queues`, `list_resource_accounts`, `list_m365_groups`, `tenant_details`, `audit_history` |
 | Health check | `run_health_check`, `health_rules`, `health_rule_set`, `health_finding_set_suppressed` |
 | Backup and comparison | `backup_tenant`, `list_backups`, `compare_with_backup`, `created_objects` |
+| Migration to another tenant | `export_migration_package` |
 | Guided Setup | `guided_setup_status`, `guided_setup_preview`, `guided_setup_run_step`, `guided_setup_skip_step`, `guided_setup_reset`, `guided_setup_resume` |
 | Setup runs | `list_setup_runs`, `rollback_setup_run` |
 | Single operations | `create_m365_group`, `lookup_m365_group_id`, `create_resource_account`, `set_resource_account_usage_location`, `assign_resource_account_license`, `assign_phone_number`, `create_call_queue`, `create_auto_attendant`, `associate_resource_account`, `create_holiday_schedule`, `verify_auto_attendant`, `attach_holiday_schedule`, `import_audio_file` |
@@ -235,6 +236,56 @@ snapshot with `backup_tenant` first when the current state is wanted.
 The desktop app writes the same report on the Tenant Report page (from the tenant, or from a
 snapshot file) and writes the same files.
 
+### The migration package
+
+A migration moves a phone system from one tenant to another. This version has the first part:
+`export_migration_package` reads the connected tenant and writes a migration package. Use it on a
+read-only server that is connected to the source tenant (see "A read-only server for a tenant
+that must not change"). The tool only reads the tenant.
+
+The package is a new folder `phonedesk-migration-<tenant>-<time>` under `migration` in the data
+folder of the server:
+
+- `migration-package.json`, with a schema version and the ID of the source tenant. It holds the
+  auto attendants (every call flow with its greetings, menu, menu options and targets, the links
+  to schedules, the operator, the directory search scope), the call queues (routing, agents,
+  greeting and music, what happens on overflow, timeout and no agents, callback), the resource
+  accounts (application, usage location, licenses, phone number), the schedules (weekly hours and
+  fixed dates), and the groups and users these objects name, with the members of each group.
+- `audio\`, with the audio files: greetings, music on hold and announcements. The package file
+  has the size and the SHA-256 value of each file, and the package is refused later when a file
+  is missing or changed.
+
+The export stops and leaves no folder when a read fails or gives a warning that can mean missing
+data, when Microsoft Teams and Microsoft Graph are connected to different tenants, or when the
+tenant that was read is not the tenant of the session. A package is therefore complete, or it
+does not exist.
+
+What a person must decide is in `openPoints`, in the tool result and in the package file:
+
+| Code | Meaning |
+| --- | --- |
+| `phoneNumberNotCopied` | A resource account has a phone number. A number is never copied. |
+| `externalNumber` | Calls go to an external phone number. Check it for the target tenant. |
+| `userNotFound`, `groupNotFound` | A user or group that an object names does not exist or could not be read. It is left out. |
+| `groupMembersNotRead` | The members of a group could not be read. |
+| `audioNotDownloaded` | An audio file could not be downloaded. The objects that use it are created without it. |
+| `channelAgents` | A call queue takes its agents from a Teams channel. A voice-enabled channel is not created. |
+| `settingsNotMigrated` | An object has settings that this version does not create again, for example a recording template. |
+| `targetNotInPackage` | Calls go to an object that is not in the package. |
+| `resourceAccountUnused` | A resource account serves no auto attendant and no call queue. |
+| `resourceAccountDetailsNotRead` | The usage location and the licenses of a resource account could not be read. |
+
+Not in the package: Direct Routing configuration, dial plans, policies and voice-enabled channels.
+The comparison with the target tenant and the creation of the objects there are not in this
+version.
+
+The package holds names, sign-in names and phone numbers of the tenant. Treat the folder as
+customer data.
+
+The desktop app has the same export on the **Migration** page (Tools), also in a read-only
+window. It asks for the folder and writes the same package.
+
 ### Setup runs: resume and rollback
 
 Every Guided Setup and every bulk run writes a record to this computer after each step: what the
@@ -367,10 +418,10 @@ In a JSON configuration, add a second entry with the same command and
 
 A read-only server:
 
-- offers only the tools that read (42 of the 88, the sign-in tools included: the `list_*` tools, `tenant_overview`,
+- offers only the tools that read (43 of the 89, the sign-in tools included: the `list_*` tools, `tenant_overview`,
   `tenant_details`, `tenant_identity`, `holiday_call_handling`, `get_call_queue_settings`,
   `get_auto_attendant_settings`, `run_health_check`, `backup_tenant`, `export_tenant_report`,
-  the previews and the other reading tools) and the four sign-in tools `connect_teams`,
+  `export_migration_package`, the previews and the other reading tools) and the four sign-in tools `connect_teams`,
   `connect_graph`, `disconnect` and `restart_sign_in`. A tool that changes a tenant, the
   configuration or a profile is not in its tool list;
 - reports `mode: "readOnly"` in `session_status`;
@@ -681,10 +732,11 @@ A read-only server uses the folder `mcp-read-only` beside it.
 | `configuration.json` | The configuration, kept between sessions. Same format as the desktop export. |
 | `backups\<tenant ID>\` | Tenant snapshots, one file for each backup. |
 | `exports\` | Files written by `configuration_export`. |
+| `migration\` | Migration packages, one folder for each export. |
 | `created-objects.json` | The objects the server created, for each tenant. |
 
-Backups contain names, phone numbers and user principal names from the tenant. Treat the folder
-like other administrative exports.
+Backups and migration packages contain names, phone numbers and user principal names from the
+tenant. Treat the folders like other administrative exports.
 
 ## For developers
 

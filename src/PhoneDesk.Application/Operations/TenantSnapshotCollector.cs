@@ -25,6 +25,10 @@ public sealed class TenantSnapshotCollector
         "No Distribution Lists or Users added to callqueue"
     };
 
+    /// <summary>True for a warning line that says nothing about missing data.</summary>
+    public static bool IsInformationalWarning(string line)
+        => InformationalWarnings.Any(known => line.Contains(known, StringComparison.OrdinalIgnoreCase));
+
     private readonly IDocumentationScriptBuilder _documentationScripts;
     private readonly IPowerShellCommandService _commands;
     private readonly ITenantDocumentationSnapshotParser _snapshotParser;
@@ -98,7 +102,7 @@ public sealed class TenantSnapshotCollector
                 line.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase) ||
                 line.StartsWith("TOPERR:", StringComparison.OrdinalIgnoreCase) ||
                 (line.StartsWith("WARNING:", StringComparison.OrdinalIgnoreCase) &&
-                 !InformationalWarnings.Any(known => line.Contains(known, StringComparison.OrdinalIgnoreCase))));
+                 !IsInformationalWarning(line)));
         if (diagnostic is not null)
         {
             throw new InvalidDataException($"The live tenant snapshot is incomplete: {diagnostic}");

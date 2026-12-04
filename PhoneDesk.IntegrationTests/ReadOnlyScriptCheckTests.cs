@@ -71,7 +71,13 @@ public sealed class ReadOnlyScriptCheckTests
             { "call queue settings", ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, "Support CQ") },
             { "auto attendant settings", ObjectEdit.GetReadCommand(EditObjectKind.AutoAttendant, AaId) },
             { "phone numbers", PhoneNumbers.GetListCommand("4144", "unassigned") },
-            { "phone number check", PhoneNumbers.GetCheckCommand(TestShared.SimulatedTenant.AnnaNumber, TestShared.SimulatedTenant.Ben) }
+            { "phone number check", PhoneNumbers.GetCheckCommand(TestShared.SimulatedTenant.AnnaNumber, TestShared.SimulatedTenant.Ben) },
+            { "migration: auto attendants", MigrationExport.GetReadAutoAttendantsCommand() },
+            { "migration: call queues", MigrationExport.GetReadCallQueuesCommand() },
+            { "migration: schedules", MigrationExport.GetReadSchedulesCommand() },
+            { "migration: resource accounts", MigrationExport.GetReadResourceAccountsCommand(new[] { AaId }) },
+            { "migration: users and groups", MigrationExport.GetReadDirectoryCommand(new[] { AaId }, new[] { AaId }, new[] { AaId }) },
+            { "migration: audio files", MigrationExport.GetDownloadAudioCommand(new[] { ("audio-1", AudioFiles.AutoAttendant, Path.Combine(Path.GetTempPath(), "audio-1.wav")) }) }
         };
     }
 

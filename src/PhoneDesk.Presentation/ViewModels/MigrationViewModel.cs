@@ -19,6 +19,15 @@ namespace PhoneDesk.ViewModels
         public string Value { get; init; } = string.Empty;
     }
 
+    /// <summary>One object of a package and what the import does with it.</summary>
+    public sealed class MigrationImportRow
+    {
+        public string ObjectType { get; init; } = string.Empty;
+        public string Name { get; init; } = string.Empty;
+        public string Action { get; init; } = string.Empty;
+        public bool IsBlocked { get; init; }
+    }
+
     /// <summary>Something a person must decide before or after the objects are created in the target tenant.</summary>
     public sealed class MigrationOpenPointRow
     {
@@ -28,15 +37,17 @@ namespace PhoneDesk.ViewModels
     }
 
     /// <summary>
-    /// The migration of a phone system from one tenant to another. This version has the first part:
-    /// the export of the source tenant as a package (one JSON file and the audio files). The export
-    /// only reads, so it also runs in a read-only window. The read scripts, the package and the
-    /// open points come from <see cref="MigrationExport"/> and <see cref="MigrationPackage"/>, the
-    /// same code the MCP server uses.
+    /// The migration of a phone system from one tenant to another: the export of the source tenant
+    /// as a package (one JSON file and the audio files), and the import of a package into the
+    /// connected tenant. The export only reads, so it also runs in a read-only window; the import
+    /// is not offered there. The scripts, the comparison and the open points come from
+    /// <see cref="MigrationExport"/>, <see cref="MigrationPackage"/> and <see cref="MigrationImport"/>,
+    /// the same code the MCP server uses.
     /// </summary>
     public partial class MigrationViewModel : ViewModelBase
     {
         private readonly IPortabilityFileService? _files;
+        private readonly TenantAccessMode _accessMode;
 
         public ObservableCollection<MigrationCountRow> Contents { get; } = new();
 
@@ -69,11 +80,13 @@ namespace PhoneDesk.ViewModels
             IDialogService dialogService,
             IAuditLog? auditLog = null,
             ITranslationService? translationService = null,
-            IPortabilityFileService? portabilityFileService = null)
+            IPortabilityFileService? portabilityFileService = null,
+            TenantAccessMode? accessMode = null)
             : base(powerShellContextService, powerShellCommandService, loggingService,
                   sessionManager, navigationService, errorHandlingService, validationService, sharedStateService, dialogService, auditLog, translationService)
         {
             _files = portabilityFileService;
+            _accessMode = accessMode ?? TenantAccessMode.ReadWrite;
             IsConnected = BothConnected();
         }
 
@@ -97,7 +110,7 @@ namespace PhoneDesk.ViewModels
             {
                 StatusMessage = GetText(
                     UiTextKey.MigrationConnectHint,
-                    "Connect to Microsoft Teams and Microsoft Graph on the Readiness Check page first. The export reads from both.");
+                    "Connect to Microsoft Teams and Microsoft Graph on the Readiness Check page first.");
                 return;
             }
 
@@ -166,6 +179,7 @@ namespace PhoneDesk.ViewModels
 
         private void Show(MigrationExportResult result)
         {
+            HasComparison = false;
             var document = result.Document;
             var summary = result.Summary;
             SourceTenant = GetText(
@@ -231,6 +245,7 @@ namespace PhoneDesk.ViewModels
             MigrationPackage.GroupType => GetText(UiTextKey.MigrationObjectGroup, "Group"),
             MigrationPackage.UserType => GetText(UiTextKey.MigrationObjectUser, "User"),
             MigrationPackage.AudioFileType => GetText(UiTextKey.MigrationObjectAudioFile, "Audio file"),
+            MigrationImport.ScheduleKind => GetText(UiTextKey.MigrationObjectSchedule, "Schedule"),
             _ => type
         };
 
@@ -270,6 +285,289 @@ namespace PhoneDesk.ViewModels
                     UiTextKey.MigrationPointResourceAccountDetailsNotRead,
                     "The usage location and the licenses could not be read ({detail}). Set them in the target tenant.", detail),
                 _ => MigrationPackage.Describe(point)
+            };
+        }
+    
+
+        // ---- import ----------------------------------------------------------------------------
+
+        /// <summary>The objects of the package and what the import does with each.</summary>
+        public ObservableCollection<MigrationImportRow> ImportItems { get; } = new();
+
+        /// <summary>What blocks the import, what it leaves out, and the open points of the package.</summary>
+        public ObservableCollection<MigrationOpenPointRow> ImportPoints { get; } = new();
+
+        public ObservableCollection<MigrationCountRow> ImportCounts { get; } = new();
+
+        [ObservableProperty]
+        private bool _hasComparison;
+
+        [ObservableProperty]
+        private string _importFolder = string.Empty;
+
+        [ObservableProperty]
+        private string _importRoute = string.Empty;
+
+        [ObservableProperty]
+        private string _namePrefix = string.Empty;
+
+        [ObservableProperty]
+        private string _domainMap = string.Empty;
+
+        [ObservableProperty]
+        private string _importItemsHeader = string.Empty;
+
+        [ObservableProperty]
+        private string _importPointsHeader = string.Empty;
+
+        [ObservableProperty]
+        private bool _canCreate;
+
+        private MigrationImportPlan? _plan;
+
+        /// <summary>A read-only window only exports: the import is not offered there.</summary>
+        public bool CanImport => !_accessMode.ReadOnly;
+
+        public bool HasImportPoints => ImportPoints.Count > 0;
+
+        /// <summary>Asks for the folder of a package and compares it with the connected tenant.</summary>
+        [RelayCommand]
+        private async Task ChooseImportPackageAsync()
+        {
+            IsConnected = BothConnected();
+            if (!IsConnected || _files is null)
+            {
+                StatusMessage = GetText(UiTextKey.MigrationConnectHint, "Connect to Microsoft Teams and Microsoft Graph on the Readiness Check page first.");
+                return;
+            }
+
+            var folder = await _files.PickFolderAsync(GetText(UiTextKey.MigrationImportFolderTitle, "Choose the folder of the migration package"));
+            if (string.IsNullOrWhiteSpace(folder))
+            {
+                return;
+            }
+
+            ImportFolder = folder;
+            await CompareAsync();
+        }
+
+        /// <summary>Reads the connected tenant and compares it with the chosen package. Only reads.</summary>
+        [RelayCommand]
+        public async Task<MigrationImportPlan?> CompareAsync()
+        {
+            if (string.IsNullOrWhiteSpace(ImportFolder))
+            {
+                return null;
+            }
+
+            try
+            {
+                IsBusy = true;
+                StatusMessage = GetText(UiTextKey.MigrationComparingStatus, "Reading the target tenant...");
+                var plan = await ReadPlanAsync();
+                ShowPlan(plan);
+                return plan;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                _plan = null;
+                CanCreate = false;
+                StatusMessage = GetText(
+                    UiTextKey.MigrationCompareFailedStatus,
+                    "The target could not be compared: {error}",
+                    new Dictionary<string, object?> { ["error"] = ex.Message });
+                LogException(nameof(CompareAsync), ex);
+                return null;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        /// <summary>
+        /// Creates the compared package in the connected tenant. The target is read again first: when
+        /// it changed since the comparison, nothing runs and the new comparison is shown.
+        /// </summary>
+        [RelayCommand]
+        public async Task<MigrationImportOutcome?> CreateAsync()
+        {
+            if (_plan is null || !_plan.CanApply)
+            {
+                return null;
+            }
+
+            try
+            {
+                IsBusy = true;
+                StatusMessage = GetText(UiTextKey.MigrationComparingStatus, "Reading the target tenant...");
+                var fresh = await ReadPlanAsync();
+                if (!string.Equals(fresh.TargetState, _plan.TargetState, StringComparison.Ordinal))
+                {
+                    ShowPlan(fresh);
+                    StatusMessage = GetText(UiTextKey.MigrationTargetChangedStatus, "The target changed after the check. Check the new result, then create again.");
+                    return null;
+                }
+
+                StatusMessage = GetText(UiTextKey.MigrationImportingStatus, "Creating the objects...");
+                var result = await PreviewAndExecuteAsync(
+                    MigrationImport.GetApplyCommand(fresh),
+                    GetText(UiTextKey.MigrationImportPreview, "Migration import"));
+                if (result is null)
+                {
+                    ShowPlan(fresh);
+                    return null;
+                }
+
+                var outcome = MigrationImport.ParseOutcome(string.IsNullOrEmpty(result.RawOutput) ? result.Value : result.RawOutput);
+                MigrationImport.RecordOutcome(fresh, outcome);
+                var status = outcome.Succeeded
+                    ? GetText(
+                        UiTextKey.MigrationImportDoneStatus,
+                        "Created {count} objects. Assign the phone numbers and work through the open points.",
+                        new Dictionary<string, object?> { ["count"] = outcome.Created.Count })
+                    : GetText(
+                        UiTextKey.MigrationImportPartialStatus,
+                        "{count} steps failed or were skipped: {error} Fix the cause and create again: what was created is used again.",
+                        new Dictionary<string, object?>
+                        {
+                            ["count"] = outcome.Failed.Count + outcome.Skipped.Count,
+                            ["error"] = outcome.Failed.Concat(outcome.Skipped).Select(problem => problem.Key + ": " + problem.Message).FirstOrDefault()
+                                        ?? result.ErrorMessage ?? string.Empty
+                        });
+                ShowPlan(await ReadPlanAsync());
+                StatusMessage = status;
+                return outcome;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                StatusMessage = GetText(
+                    UiTextKey.MigrationCompareFailedStatus,
+                    "The target could not be compared: {error}",
+                    new Dictionary<string, object?> { ["error"] = ex.Message });
+                LogException(nameof(CreateAsync), ex);
+                return null;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        /// <summary>Shows a comparison without a tenant, for the headless renders of the page.</summary>
+        public void ShowComparisonForDisplay(MigrationImportPlan plan, string folder)
+        {
+            IsConnected = true;
+            ImportFolder = folder;
+            ShowPlan(plan);
+        }
+
+        private Task<MigrationImportPlan> ReadPlanAsync()
+            => MigrationImport.CompareAsync(
+                (script, operation) => ExecutePowerShellCommandAsync(script, null, operation, allowThrottleRetry: true),
+                ImportFolder,
+                MigrationImportOptions.Parse(NamePrefix, DomainMap),
+                _sessionManager.TenantId);
+
+        private void ShowPlan(MigrationImportPlan plan)
+        {
+            _plan = plan;
+            HasPackage = false;
+            ImportRoute = GetText(
+                UiTextKey.MigrationImportRoute,
+                "{source} → {target}",
+                new Dictionary<string, object?>
+                {
+                    ["source"] = string.IsNullOrWhiteSpace(plan.SourceName) ? plan.SourceTenantId : plan.SourceName,
+                    ["target"] = string.IsNullOrWhiteSpace(plan.TargetName) ? plan.TargetTenantId : plan.TargetName
+                });
+
+            ImportCounts.Clear();
+            AddImportCount(UiTextKey.MigrationActionCreate, "Create", plan.Count(MigrationImportAction.Create));
+            AddImportCount(UiTextKey.MigrationActionReuse, "Use as it is", plan.Count(MigrationImportAction.Reuse));
+            AddImportCount(UiTextKey.MigrationActionBlocked, "Blocked", plan.Count(MigrationImportAction.Blocked));
+
+            ImportItems.Clear();
+            foreach (var item in plan.Items.OrderBy(item => item.Action == MigrationImportAction.Blocked ? 0 : 1))
+            {
+                ImportItems.Add(new MigrationImportRow
+                {
+                    ObjectType = TypeText(KindType(item.Kind)),
+                    Name = item.TargetName,
+                    Action = item.Action switch
+                    {
+                        MigrationImportAction.Create => GetText(UiTextKey.MigrationActionCreate, "Create"),
+                        MigrationImportAction.Reuse => GetText(UiTextKey.MigrationActionReuse, "Use as it is"),
+                        _ => GetText(UiTextKey.MigrationActionBlocked, "Blocked")
+                    },
+                    IsBlocked = item.Action == MigrationImportAction.Blocked
+                });
+            }
+
+            ImportPoints.Clear();
+            foreach (var point in plan.Points.OrderBy(point => point.Blocking ? 0 : 1))
+            {
+                ImportPoints.Add(new MigrationOpenPointRow { ObjectType = TypeText(point.ObjectType), ObjectName = point.ObjectName, Text = ImportPointText(point) });
+            }
+
+            foreach (var point in plan.PackagePoints)
+            {
+                ImportPoints.Add(new MigrationOpenPointRow { ObjectType = TypeText(point.ObjectType), ObjectName = point.ObjectName, Text = PointText(point) });
+            }
+
+            ImportItemsHeader = GetText(UiTextKey.MigrationObjectsHeader, "Objects ({count})", new Dictionary<string, object?> { ["count"] = ImportItems.Count });
+            ImportPointsHeader = GetText(UiTextKey.MigrationOpenPointsHeader, "Open points ({count})", new Dictionary<string, object?> { ["count"] = ImportPoints.Count });
+            CanCreate = plan.CanApply;
+            HasComparison = true;
+            OnPropertyChanged(nameof(HasImportPoints));
+            StatusMessage = plan.CanApply
+                ? GetText(
+                    UiTextKey.MigrationReadyStatus,
+                    "Ready: {create} objects are created, {reuse} are used as they are.",
+                    new Dictionary<string, object?> { ["create"] = plan.Count(MigrationImportAction.Create), ["reuse"] = plan.Count(MigrationImportAction.Reuse) })
+                : plan.Blockers.Any()
+                    ? GetText(
+                        UiTextKey.MigrationBlockedStatus,
+                        "The import cannot run. Fix the blocked objects: a name prefix frees taken names, a domain map moves sign-in names to a domain of the target.")
+                    : GetText(UiTextKey.MigrationNothingToCreateStatus, "The target already has every object of the package.");
+        }
+
+        private void AddImportCount(UiTextKey key, string fallback, int value)
+        {
+            if (value > 0)
+            {
+                ImportCounts.Add(new MigrationCountRow { Label = GetText(key, fallback), Value = value.ToString(System.Globalization.CultureInfo.CurrentCulture) });
+            }
+        }
+
+        private static string KindType(string kind) => kind switch
+        {
+            MigrationImport.AttendantKind => MigrationPackage.AutoAttendantType,
+            MigrationImport.QueueKind => MigrationPackage.CallQueueType,
+            MigrationImport.AccountKind => MigrationPackage.ResourceAccountType,
+            MigrationImport.GroupKind => MigrationPackage.GroupType,
+            MigrationImport.AudioKind => MigrationPackage.AudioFileType,
+            _ => kind
+        };
+
+        private string ImportPointText(MigrationImportPoint point)
+        {
+            var detail = new Dictionary<string, object?> { ["detail"] = point.Detail };
+            return point.Code switch
+            {
+                MigrationImport.UserLeftOut => GetText(UiTextKey.MigrationPointUserLeftOut, "The user {detail} is not in the target tenant and is left out.", detail),
+                MigrationImport.GroupLeftOut => GetText(UiTextKey.MigrationPointGroupLeftOut, "The group {detail} did not exist in the source tenant and is left out.", detail),
+                MigrationImport.TargetLeftOut => GetText(UiTextKey.MigrationPointTargetLeftOut, "Calls to {detail} are left out, because this target is not created.", detail),
+                MigrationImport.MemberLeftOut => GetText(UiTextKey.MigrationPointMemberLeftOut, "The member {detail} is not added.", detail),
+                MigrationImport.LicenseMissing => GetText(UiTextKey.MigrationPointLicenseMissing, "No free Teams Phone Resource Account license in the target tenant. Assign the license by hand."),
+                MigrationImport.ExistingReused => GetText(UiTextKey.MigrationPointExistingReused, "Exists in the target tenant and is used as it is."),
+                MigrationImport.NameTaken => GetText(UiTextKey.MigrationPointNameTaken, "The name is taken in the target tenant. Use a name prefix."),
+                MigrationImport.AccountTaken => GetText(UiTextKey.MigrationPointAccountTaken, "The sign-in name {detail} is taken in the target tenant.", detail),
+                MigrationImport.DomainMissing => GetText(UiTextKey.MigrationPointDomainMissing, "The domain {detail} is not a domain of the target tenant. Give a domain map.", detail),
+                MigrationImport.GroupAmbiguous => GetText(UiTextKey.MigrationPointGroupAmbiguous, "The target tenant has {detail} groups of this name.", detail),
+                MigrationImport.AttendantCycle => GetText(UiTextKey.MigrationPointAttendantCycle, "The auto attendants send calls to each other in a circle ({detail}).", detail),
+                MigrationImport.ScheduleType => GetText(UiTextKey.MigrationPointScheduleType, "The schedule type {detail} is not created by this version.", detail),
+                _ => point.Message
             };
         }
     }

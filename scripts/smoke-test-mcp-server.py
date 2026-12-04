@@ -25,7 +25,7 @@ EXPECTED_TOOLS = {
     "tenant_identity", "restart_sign_in", "compare_holiday_list", "holiday_change_table",
     "list_phone_numbers", "set_phone_number_assignment", "remove_phone_number_assignment",
     "edit_holiday_schedule_dates", "replace_holiday_greeting", "retire_holiday_schedules", "rollout_holiday_call_handling",
-    "export_migration_package",
+    "export_migration_package", "compare_migration_package", "import_migration_package",
 }
 
 # What a read-only server must offer, and what it must never offer.
@@ -41,6 +41,7 @@ CHANGING_TOOLS = {
     "edit_call_queue", "edit_auto_attendant", "rollback_setup_run", "copy_holiday_call_handling",
     "set_phone_number_assignment", "remove_phone_number_assignment", "edit_holiday_schedule_dates",
     "replace_holiday_greeting", "retire_holiday_schedules", "rollout_holiday_call_handling",
+    "import_migration_package",
 }
 
 

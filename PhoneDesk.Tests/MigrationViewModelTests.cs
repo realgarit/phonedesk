@@ -32,7 +32,8 @@ namespace PhoneDesk.Tests
             }
         }
 
-        private MigrationViewModel Page(IPowerShellContextService tenant, string sessionTenant = SimulatedMigrationSource.TenantId, bool connected = true)
+        private MigrationViewModel Page(
+            IPowerShellContextService tenant, string sessionTenant = SimulatedMigrationSource.TenantId, bool connected = true, bool readOnly = false)
         {
             _harness.SessionManager.SetupGet(session => session.TeamsConnected).Returns(connected);
             _harness.SessionManager.SetupGet(session => session.GraphConnected).Returns(connected);
@@ -41,7 +42,86 @@ namespace PhoneDesk.Tests
                 tenant, _harness.PowerShellCommandService.Object, _harness.LoggingService.Object,
                 _harness.SessionManager.Object, _harness.NavigationService.Object, _harness.ErrorHandlingService.Object,
                 _harness.ValidationService.Object, _harness.SharedStateService.Object, _harness.DialogService.Object,
-                translationService: _harness.TranslationService, portabilityFileService: _files.Object);
+                translationService: _harness.TranslationService, portabilityFileService: _files.Object,
+                accessMode: new TenantAccessMode(readOnly));
+        }
+
+        /// <summary>The page connected to the stand-in target, with the package of the stand-in source chosen.</summary>
+        private async Task<(MigrationViewModel Page, SimulatedTenantPowerShell Target)> ImportPageAsync()
+        {
+            var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+            _files.Setup(files => files.PickFolderAsync(It.IsAny<string>())).ReturnsAsync(package);
+            var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+            return (Page(target, sessionTenant: SimulatedMigrationTarget.TenantId), target);
+        }
+
+        [Fact]
+        public async Task Import_LeavesTheTargetTheMcpToolLeaves()
+        {
+            // The desktop half of the both-heads check. The MCP half is
+            // MigrationImportTests.McpTools_CompareThenPlanThenImport_LeaveTheExpectedTarget: both end
+            // with SimulatedMigrationTarget.AssertExpectedStateAsync.
+            var (page, target) = await ImportPageAsync();
+            using var _ = target;
+            page.DomainMap = SimulatedMigrationTarget.DomainMap;
+
+            await page.ChooseImportPackageCommand.ExecuteAsync(null);
+
+            Assert.True(page.HasComparison, page.StatusMessage);
+            Assert.True(page.CanCreate, page.StatusMessage);
+            Assert.Equal(new[] { "Create=12", "Use as it is=1" }, page.ImportCounts.Select(row => row.Label + "=" + row.Value));
+            Assert.Contains("Fabrikam AG", page.ImportRoute);
+            Assert.All(page.ImportPoints, point => Assert.False(string.IsNullOrWhiteSpace(point.Text) || point.Text.Contains('{', StringComparison.Ordinal), point.Text));
+
+            await page.CreateCommand.ExecuteAsync(null);
+
+            Assert.Contains("Created 12 objects", page.StatusMessage);
+            await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+            // After the run the page shows the target as it is now: everything exists.
+            Assert.False(page.CanCreate);
+            Assert.Equal(new[] { "Use as it is=13" }, page.ImportCounts.Select(row => row.Label + "=" + row.Value));
+        }
+
+        [Fact]
+        public async Task Import_ShowsTheBlockers_AndCreatesNothing_WithoutADomainMap()
+        {
+            var (page, target) = await ImportPageAsync();
+            using var _ = target;
+
+            await page.ChooseImportPackageCommand.ExecuteAsync(null);
+            await page.CreateCommand.ExecuteAsync(null);
+
+            Assert.False(page.CanCreate);
+            Assert.Contains("The import cannot run", page.StatusMessage);
+            Assert.Contains(page.ImportPoints, point => point.Text.Contains("contoso.com is not a domain of the target tenant", StringComparison.Ordinal));
+            Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(target));
+        }
+
+        [Fact]
+        public async Task Import_RunsNothing_WhenTheTargetChangedAfterTheCheck()
+        {
+            var (page, target) = await ImportPageAsync();
+            using var _ = target;
+            page.DomainMap = SimulatedMigrationTarget.DomainMap;
+            await page.ChooseImportPackageCommand.ExecuteAsync(null);
+            await target.ExecuteCommandAsync(
+                "$global:simUsers['carla@fabrikam.com'] = [pscustomobject]@{ Id = '73000000-0000-4000-8000-000000000003'; UserPrincipalName = 'carla@fabrikam.com'; UsageLocation = 'CH'; AssignedLicenses = @() }",
+                TestContext.Current.CancellationToken);
+
+            await page.CreateCommand.ExecuteAsync(null);
+
+            Assert.Contains("The target changed after the check", page.StatusMessage);
+            Assert.Equal(string.Empty, await SimulatedMigrationTarget.SummaryAsync(target));
+            Assert.DoesNotContain(page.ImportPoints, point => point.Text.Contains("carla", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public void ReadOnlyWindow_DoesNotOfferTheImport()
+        {
+            using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationSource.Tenant);
+
+            Assert.False(Page(tenant, readOnly: true).CanImport);
+            Assert.True(Page(tenant).CanImport);
         }
 
         [Fact]

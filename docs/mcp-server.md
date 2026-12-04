@@ -18,7 +18,7 @@ with the app; there is nothing extra to download.
 | Read the tenant | `tenant_overview`, `list_auto_attendants`, `list_call_queues`, `list_resource_accounts`, `list_m365_groups`, `tenant_details`, `audit_history` |
 | Health check | `run_health_check`, `health_rules`, `health_rule_set`, `health_finding_set_suppressed` |
 | Backup and comparison | `backup_tenant`, `list_backups`, `compare_with_backup`, `created_objects` |
-| Migration to another tenant | `export_migration_package` |
+| Migration to another tenant | `export_migration_package`, `compare_migration_package`, `import_migration_package` |
 | Guided Setup | `guided_setup_status`, `guided_setup_preview`, `guided_setup_run_step`, `guided_setup_skip_step`, `guided_setup_reset`, `guided_setup_resume` |
 | Setup runs | `list_setup_runs`, `rollback_setup_run` |
 | Single operations | `create_m365_group`, `lookup_m365_group_id`, `create_resource_account`, `set_resource_account_usage_location`, `assign_resource_account_license`, `assign_phone_number`, `create_call_queue`, `create_auto_attendant`, `associate_resource_account`, `create_holiday_schedule`, `verify_auto_attendant`, `attach_holiday_schedule`, `import_audio_file` |
@@ -238,10 +238,11 @@ snapshot file) and writes the same files.
 
 ### The migration package
 
-A migration moves a phone system from one tenant to another. This version has the first part:
-`export_migration_package` reads the connected tenant and writes a migration package. Use it on a
-read-only server that is connected to the source tenant (see "A read-only server for a tenant
-that must not change"). The tool only reads the tenant.
+A migration moves a phone system from one tenant to another in two parts:
+`export_migration_package` reads the source tenant and writes a migration package, and
+`compare_migration_package` and `import_migration_package` create it in the target tenant. Run the
+export on a read-only server that is connected to the source tenant (see "A read-only server for a
+tenant that must not change"); the export only reads the tenant.
 
 The package is a new folder `phonedesk-migration-<tenant>-<time>` under `migration` in the data
 folder of the server:
@@ -277,14 +278,63 @@ What a person must decide is in `openPoints`, in the tool result and in the pack
 | `resourceAccountDetailsNotRead` | The usage location and the licenses of a resource account could not be read. |
 
 Not in the package: Direct Routing configuration, dial plans, policies and voice-enabled channels.
-The comparison with the target tenant and the creation of the objects there are not in this
-version.
 
 The package holds names, sign-in names and phone numbers of the tenant. Treat the folder as
 customer data.
 
 The desktop app has the same export on the **Migration** page (Tools), also in a read-only
 window. It asks for the folder and writes the same package.
+
+#### Create the package in the target tenant
+
+Connect a server that is not read-only to the target tenant. `compare_migration_package` reads the
+package and the target and says, for each object, what an import does: **create** it, **reuse**
+an object that is there, or **blocked**. It changes nothing. `import_migration_package` is a change
+in two calls like every other: the first call returns the comparison and the script, the second
+call with the `planId` runs it. The plan is refused when the target changed after the comparison.
+
+Both tools take the package folder (the full path, or the folder name under `migration`) and two
+optional values:
+
+- `namePrefix` is put in front of every auto attendant, call queue, schedule and group name, for
+  a target where a name is taken.
+- `domainMap`, for example `contoso.com=fabrikam.com`, moves sign-in names of a source domain to a
+  domain of the target. Several pairs are separated by commas.
+
+What the import does:
+
+- It refuses a target that is the source tenant, and Teams and Graph connected to different
+  tenants. The script itself stops before the first change when the connection moved to another
+  tenant after the plan.
+- Users are never created. A user is found by the mapped sign-in name; a user that is not there is
+  left out (an agent, a transfer target, an authorized user) and named as an open point.
+- A group with the same name is reused; otherwise it is created with the members found.
+- A resource account with the same sign-in name and application is reused; otherwise it is
+  created with its usage location and, while free ones last, its license. Phone numbers are never
+  copied.
+- An auto attendant, call queue or schedule name that is taken blocks the import, and so does a
+  resource account whose domain the target does not have. Give a prefix or a domain map.
+- An exit whose target is not created falls back to the Teams default; a menu option whose target
+  is missing hangs up.
+- New resource accounts take a while to be visible to Graph: the script tries again for up to two
+  minutes.
+
+The import keeps `import-<target tenant>.json` in the package folder with the IDs of what it
+created. When a run stops part of the way, run the comparison and the import again: what the
+earlier run created is reused, nothing is made twice.
+
+Open points of the comparison:
+
+| Code | Meaning |
+| --- | --- |
+| `userLeftOut`, `groupLeftOut`, `targetLeftOut`, `memberLeftOut` | A user, group, call target or group member is not in the target and is left out. |
+| `licenseMissing` | No free license for a resource account. Assign it by hand. |
+| `existingReused` | An object with this name exists and is used as it is. Check it. |
+| `nameTaken`, `accountTaken`, `domainMissing`, `groupAmbiguous`, `attendantCycle`, `scheduleType` | Blocked: the import does not run until these are fixed. |
+
+The desktop app has the same import on the **Migration** page: **Import a package**, then the
+same prefix and domain map, **Check again** and **Create in this tenant**. A read-only window does
+not offer it.
 
 ### Setup runs: resume and rollback
 
@@ -418,7 +468,7 @@ In a JSON configuration, add a second entry with the same command and
 
 A read-only server:
 
-- offers 28 of the 89 tools: the tools that read its tenant (the `list_*` tools, `tenant_overview`,
+- offers 28 of the 91 tools: the tools that read its tenant (the `list_*` tools, `tenant_overview`,
   `tenant_details`, `tenant_identity`, `holiday_call_handling`, `get_call_queue_settings`,
   `get_auto_attendant_settings`, `run_health_check`, `backup_tenant`, `export_tenant_report` and a
   few others), `export_migration_package`, `session_status`, `check_modules`, `audit_history` and

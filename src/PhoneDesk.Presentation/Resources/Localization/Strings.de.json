@@ -1498,7 +1498,7 @@
   "MainProfileLoadFailedLog": "Das verwendete Profil konnte nicht geladen werden: {error}",
   "DialogTitleWithTenant": "{title} (Mandant: {tenant})",
   "ProfilesTitle": "Profile",
-  "ProfilesSubtitle": "Ein Profil ist ein Kunde: die Organisation, mit der Sie verbunden sein wollen, das Konto, mit dem Sie sich anmelden, und die Konfiguration dieses Kunden. Ein Wechsel speichert die Konfiguration des verwendeten Profils, lädt die des anderen Profils und meldet Sie ab. Die nächste Anmeldung wird dann gegen den anderen Kunden geprüft. Ein Profil enthält kein Kennwort.",
+  "ProfilesSubtitle": "Ein Profil ist ein Kunde: die Organisation, mit der Sie verbunden sein wollen, das Konto, mit dem Sie sich anmelden, und die Konfiguration dieses Kunden. Ein Wechsel speichert die Konfiguration des verwendeten Profils und lädt die des anderen Profils. Microsoft Teams und Microsoft Graph behalten eine Anmeldung für die ganze Anwendung. Eine Anmeldung für ein Profil wird deshalb nicht für ein anderes verwendet: Nach einem Wechsel melden Sie sich für den anderen Kunden an, und vorher wird nichts an einen Mandanten gesendet. Ein Profil enthält kein Kennwort.",
   "ProfilesNameLabel": "Profilname",
   "ProfilesNameWatermark": "Contoso Produktion",
   "ProfilesTenantLabel": "Erwartete Organisation (Domäne, Name oder ID)",
@@ -1524,9 +1524,9 @@
   "ProfilesDeleteMessage": "Das Profil «{name}» und seine gespeicherte Konfiguration werden von diesem Computer entfernt. Der Mandant des Kunden wird nicht verändert.",
   "ProfilesDeletedStatus": "Profil «{name}» wurde gelöscht.",
   "ProfilesFailedStatus": "Nicht ausgeführt: {details}",
-  "ProfilesFooter": "Profile werden auf diesem Computer gespeichert. Ein Wechsel meldet Sie von Microsoft Teams und Microsoft Graph ab, und Sie melden sich für den anderen Kunden neu an.",
+  "ProfilesFooter": "Profile werden auf diesem Computer gespeichert. Microsoft Teams und Microsoft Graph behalten eine Anmeldung für die ganze Anwendung: Melden Sie sich nach einem Wechsel für das verwendete Profil an.",
   "ProfilesSignInOpenStatus": "Eine Anmeldung ist noch offen. Schliessen Sie sie ab oder brechen Sie sie auf der Seite «Bereitschaftsprüfung» ab, und wechseln Sie dann das Profil.",
-  "ProfilesSwitchedConnectedStatus": "Jetzt in Verwendung: «{name}». Die Konfiguration ist geladen, und die früheren Verbindungen dieses Profils sind wieder in Verwendung (Mandant: {tenant}).",
+  "ProfilesSwitchedConnectedStatus": "Jetzt in Verwendung: «{name}». Die Konfiguration ist geladen. Die bestehenden Anmeldungen wurden für dieses Profil vorgenommen und werden verwendet (Mandant: {tenant}).",
   "ProfilesDeleteActiveBlocked": "Das Profil ist in Verwendung. Wechseln Sie zuerst zu einem anderen Profil und löschen Sie dieses dann.",
   "GetStartedTeamsSignInRestarted": "Die Anmeldung bei Microsoft Teams wurde abgebrochen und eine neue PowerShell-Sitzung gestartet. Wählen Sie «Verbinden» für Microsoft Teams und danach für Microsoft Graph, und beachten Sie das alte Fenster nicht.",
   "GetStartedRestartTeamsSignInTooltip": "Bricht die offene Anmeldung ab. Danach müssen beide Verbindungen neu hergestellt werden.",
@@ -1553,5 +1553,11 @@
   "MainReadOnlyWindowFailedLog": "Das Fenster nur zum Lesen konnte nicht geöffnet werden: {error}",
   "SettingsReadOnlyWindowTitle": "Fenster nur zum Lesen",
   "SettingsReadOnlyWindowDescription": "Öffnet ein zweites PhoneDesk-Fenster mit eigener Anmeldung. Es liest einen Mandanten nur und kann ihn nicht ändern. Verwenden Sie es für einen Mandanten, der unverändert bleiben muss, zum Beispiel die Quelle einer Migration.",
-  "SettingsReadOnlyWindowOpen": "Fenster nur zum Lesen öffnen"
+  "SettingsReadOnlyWindowOpen": "Fenster nur zum Lesen öffnen",
+  "GetStartedIdentityTeamsOtherProfile": "Microsoft Teams ist bei {tenant} angemeldet, aber diese Anmeldung wurde nicht für das verwendete Profil vorgenommen. Microsoft Teams behält eine Anmeldung für die ganze Anwendung. Wählen Sie «Teams verbinden», um sich erneut anzumelden.",
+  "GetStartedIdentityGraphOtherProfile": "Microsoft Graph ist als {account} angemeldet, aber diese Anmeldung wurde nicht für das verwendete Profil vorgenommen. Microsoft Graph behält eine Anmeldung für die ganze Anwendung. Wählen Sie «Graph verbinden», um sich erneut anzumelden.",
+  "GetStartedIdentityUnknown": "PhoneDesk konnte nicht lesen, welche Organisation die Verbindungen erreichen. Es wird nichts an einen Mandanten gesendet, bis Sie sich erneut bei Microsoft Teams und Microsoft Graph anmelden.",
+  "ProfilesSwitchedOtherSignInStatus": "Jetzt in Verwendung: «{name}». Die Konfiguration ist geladen. Microsoft Teams und Microsoft Graph behalten eine Anmeldung für die ganze Anwendung, und die bestehende Anmeldung wurde für ein anderes Profil vorgenommen ({tenant}). Es wird nichts an einen Mandanten gesendet, bis Sie sich auf der Seite «Bereitschaftsprüfung» für dieses Profil anmelden.",
+  "ProfilesSwitchedUnknownStatus": "Jetzt in Verwendung: «{name}». Die Konfiguration ist geladen. PhoneDesk konnte die Verbindungen nicht lesen. Es wird nichts an einen Mandanten gesendet, bis Sie sich auf der Seite «Bereitschaftsprüfung» anmelden.",
+  "GetStartedSetupGuidanceOtherProfile": "Die bestehenden Anmeldungen sind nicht die des verwendeten Profils. Verbinden Sie Microsoft Teams und Microsoft Graph für dieses Profil."
 }

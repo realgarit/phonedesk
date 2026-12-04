@@ -1558,4 +1558,10 @@ public enum UiTextKey
     SettingsReadOnlyWindowTitle,
     SettingsReadOnlyWindowDescription,
     SettingsReadOnlyWindowOpen,
+    GetStartedIdentityTeamsOtherProfile,
+    GetStartedIdentityGraphOtherProfile,
+    GetStartedIdentityUnknown,
+    ProfilesSwitchedOtherSignInStatus,
+    ProfilesSwitchedUnknownStatus,
+    GetStartedSetupGuidanceOtherProfile,
 }

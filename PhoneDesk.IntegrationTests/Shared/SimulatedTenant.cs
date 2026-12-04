@@ -183,46 +183,162 @@ public static class SimulatedTenant
         """;
 
     /// <summary>
-    /// Stand-ins for the two commands that say who a session is signed in as. A session is signed
-    /// in only after <see cref="SignInAsync"/> ran in it, like a browser sign-in the operator finished.
+    /// Stand-ins for the commands that say who is signed in. Like the real Microsoft Teams and
+    /// Microsoft Graph modules they keep ONE sign-in for the whole process: every session reads
+    /// the same <c>$global:pdProcess</c>, whatever profile it belongs to.
     /// </summary>
     public const string ProfileTenant = """
-        $global:pdSignedIn = $null
         function global:Get-CsTenant { [CmdletBinding()] param()
-            if (-not $global:pdSignedIn) { throw 'You must call the Connect-MicrosoftTeams cmdlet before calling any other cmdlets.' }
-            [pscustomobject]@{ TenantId = $global:pdSignedIn.Id; DisplayName = $global:pdSignedIn.Name; VerifiedDomains = @([pscustomobject]@{ Name = $global:pdSignedIn.Domain }) }
+            if (-not $global:pdProcess.Teams) { throw 'You must call the Connect-MicrosoftTeams cmdlet before calling any other cmdlets.' }
+            [pscustomobject]@{ TenantId = $global:pdProcess.Teams.Id; DisplayName = $global:pdProcess.Teams.Name; VerifiedDomains = @([pscustomobject]@{ Name = $global:pdProcess.Teams.Domain }) }
         }
         function global:Get-MgContext { [CmdletBinding()] param()
-            if (-not $global:pdSignedIn) { return $null }
-            [pscustomobject]@{ TenantId = $global:pdSignedIn.Id; Account = $global:pdSignedIn.Account }
+            if (-not $global:pdProcess.Graph) { return $null }
+            [pscustomobject]@{ TenantId = $global:pdProcess.Graph.Id; Account = $global:pdProcess.Graph.Account }
+        }
+        function global:Get-CsCallQueue { [CmdletBinding()] param($NameFilter, $First)
+            if (-not $global:pdProcess.Teams) { throw 'You must call the Connect-MicrosoftTeams cmdlet before calling any other cmdlets.' }
+            $global:pdProcess.Reads = [int]$global:pdProcess.Reads + 1
         }
         """;
 
-    /// <summary>Stands for a finished sign-in to Teams and Graph in the session that is active now.</summary>
-    public static Task SignInAsync(IPowerShellContextService tenant, string customer, CancellationToken cancellationToken)
-        => tenant.ExecuteCommandWithDetailsAsync(
-            "$global:pdSignedIn = @{ Id = '" + customer + "-tenant-id'; Name = '" + customer + " AG'; Domain = '" + customer.ToLowerInvariant() + ".com'; Account = 'admin@" + customer.ToLowerInvariant() + ".com' }",
-            null, null, cancellationToken);
-
     /// <summary>
-    /// The end of the profile scenario in both heads: after Contoso, then Fabrikam, then Contoso
-    /// again, the session of Contoso is in use and still signed in as Contoso, with no new sign-in.
+    /// Runs in place of a head's connect script for Microsoft Teams: the customer who is at the
+    /// browser (<see cref="SimulatedTenantPowerShell.AtTheBrowser"/>) becomes the Teams sign-in of
+    /// the process, and the output is the one the real script writes.
     /// </summary>
-    public static void AssertBackOnContoso(IPowerShellContextService tenant, ISessionManager session, TenantIdentityGuard identity, string contosoProfileId)
-    {
-        Assert.Equal(contosoProfileId, tenant.SessionKey);
-        Assert.True(session.TeamsConnected);
-        Assert.True(session.GraphConnected);
-        Assert.Equal("Contoso AG", session.TenantName);
-        Assert.Equal("contoso.com", identity.Expectation.Tenant);
-        Assert.Empty(identity.Problems);
-    }
+    public const string ConnectTeamsStandIn = """
+        $global:pdProcess.Teams = $global:pdProcess.Browser
+        Write-Host ("Connected to tenant: " + $global:pdProcess.Teams.Name + " (" + $global:pdProcess.Teams.Id + ")")
+        Write-Host "SUCCESS: Connected to Microsoft Teams"
+        """;
 
-    /// <summary>The state right after the first switch to a customer: its session has no sign-in yet.</summary>
-    public static void AssertNotSignedIn(ISessionManager session)
+    /// <summary>The same for Microsoft Graph.</summary>
+    public const string ConnectGraphStandIn = """
+        $global:pdProcess.Graph = $global:pdProcess.Browser
+        Write-Host "SUCCESS: Connected to Microsoft Graph"
+        """;
+
+    /// <summary>A read of the tenant that a head must not send while the sign-in in place is not the profile's own.</summary>
+    public const string TenantRead = "Get-CsCallQueue -First 1 | Out-Null; Write-Host 'SUCCESS: read'";
+
+    /// <summary>The profile has no connection and nothing blocks a sign-in: the state before the first sign-in of the process.</summary>
+    public static void AssertNotSignedIn(ISessionManager session, TenantIdentityGuard identity)
     {
         Assert.False(session.TeamsConnected);
         Assert.False(session.GraphConnected);
+        Assert.Empty(identity.Problems);
+    }
+
+    /// <summary>
+    /// The state after a switch to a profile while the sign-ins of another profile are in place:
+    /// the profile is not connected, the guard names both sign-ins, and the head sends nothing.
+    /// It is the same for a profile with an expected tenant and for one without.
+    /// </summary>
+    public static void AssertSignInsOfAnotherProfile(ISessionManager session, TenantIdentityGuard identity)
+    {
+        Assert.False(session.TeamsConnected);
+        Assert.False(session.GraphConnected);
+        Assert.Equal(
+            new[] { TenantIdentity.TeamsSignInOfOtherProfile, TenantIdentity.GraphSignInOfOtherProfile },
+            identity.Problems.Select(problem => problem.Code));
+    }
+
+    /// <summary>The profile signed in to Microsoft Teams, and Microsoft Graph still has the sign-in of another profile.</summary>
+    public static void AssertOnlyTeamsIsOwn(ISessionManager session, TenantIdentityGuard identity)
+    {
+        Assert.True(session.TeamsConnected);
+        Assert.Equal(TenantIdentity.GraphSignInOfOtherProfile, Assert.Single(identity.Problems).Code);
+    }
+
+    /// <summary>The profile in use made both sign-ins that are in place: it is connected and nothing is blocked.</summary>
+    public static void AssertConnectedAs(string customer, ISessionManager session, TenantIdentityGuard identity)
+    {
+        Assert.True(session.TeamsConnected);
+        Assert.True(session.GraphConnected);
+        Assert.Equal(customer + " AG", session.TenantName);
+        Assert.Equal(customer + "-tenant-id", session.TenantId);
+        Assert.Empty(identity.Problems);
+    }
+
+    /// <summary>
+    /// The end of the profile scenario in both heads. Contoso signed in, Fabrikam signed in,
+    /// Contoso signed in again, and a profile that never signed in was looked at in between: the
+    /// session of Contoso is in use, the sign-ins in place are its own, and the tenant was read
+    /// only while that was so.
+    /// </summary>
+    public static void AssertBackOnContoso(SimulatedTenantPowerShell tenant, ISessionManager session, TenantIdentityGuard identity, string contosoProfileId)
+    {
+        Assert.Equal(contosoProfileId, tenant.SessionKey);
+        AssertConnectedAs("Contoso", session, identity);
+        Assert.Equal("contoso.com", identity.Expectation.Tenant);
+        Assert.Equal("Contoso-tenant-id", ((System.Collections.Hashtable)tenant.Process["Teams"]!)["Id"]);
+        Assert.Equal(ExpectedTenantReads, tenant.TenantReads);
+    }
+
+    /// <summary>How often the scenario reads the tenant: once after each of its three complete sign-ins and once at its end.</summary>
+    public const int ExpectedTenantReads = 4;
+
+    /// <summary>
+    /// The profile scenario, the same for both heads. Three customers share one process, and so one
+    /// Microsoft Teams sign-in and one Microsoft Graph sign-in: a profile is connected only with
+    /// the sign-ins it made itself, and a head sends nothing to a tenant while that is not so.
+    /// Contoso and Fabrikam name the organization they expect; Northwind names none and never
+    /// signs in, which is the case that reached the tenant of another customer before.
+    /// </summary>
+    public static async Task RunProfileScenarioAsync(SimulatedTenantPowerShell tenant, ProfileHead head, string contosoProfileId)
+    {
+        async Task NothingIsSentAsync()
+        {
+            var executed = tenant.Executed.Count;
+            Assert.False(await head.ReadTenant());
+            Assert.Equal(executed, tenant.Executed.Count);
+        }
+
+        // The first customer of the process: no sign-in is in place.
+        await head.Switch("Contoso");
+        AssertNotSignedIn(head.Session, head.Identity);
+        tenant.AtTheBrowser("Contoso");
+        await head.ConnectTeams();
+        await head.ConnectGraph();
+        AssertConnectedAs("Contoso", head.Session, head.Identity);
+        Assert.True(await head.ReadTenant());
+
+        // Fabrikam finds the sign-ins of Contoso. They are not its own, although it has its own session.
+        await head.Switch("Fabrikam");
+        AssertSignInsOfAnotherProfile(head.Session, head.Identity);
+        await NothingIsSentAsync();
+        tenant.AtTheBrowser("Fabrikam");
+        await head.ConnectTeams();
+        // One sign-in is not enough: Microsoft Graph is still signed in for Contoso.
+        AssertOnlyTeamsIsOwn(head.Session, head.Identity);
+        await NothingIsSentAsync();
+        await head.ConnectGraph();
+        AssertConnectedAs("Fabrikam", head.Session, head.Identity);
+        Assert.True(await head.ReadTenant());
+
+        // Back on Contoso: its session is in use again, but the sign-ins are now the ones of Fabrikam.
+        await head.Switch("Contoso");
+        AssertSignInsOfAnotherProfile(head.Session, head.Identity);
+        await NothingIsSentAsync();
+        tenant.AtTheBrowser("Contoso");
+        await head.ConnectTeams();
+        AssertOnlyTeamsIsOwn(head.Session, head.Identity);
+        await NothingIsSentAsync();
+        await head.ConnectGraph();
+        AssertConnectedAs("Contoso", head.Session, head.Identity);
+        Assert.True(await head.ReadTenant());
+
+        // A profile that expects no organization and never signed in: nothing tells it apart from
+        // Contoso except the record of who signed in.
+        await head.Switch("Northwind");
+        AssertSignInsOfAnotherProfile(head.Session, head.Identity);
+        await NothingIsSentAsync();
+
+        // Nobody signed in since Contoso did: its sign-ins are still in place and are used again.
+        await head.Switch("Contoso");
+        Assert.True(await head.ReadTenant());
+        AssertBackOnContoso(tenant, head.Session, head.Identity, contosoProfileId);
     }
 
     /// <summary>A tenant with two employees, one resource account and three numbers.</summary>
@@ -337,14 +453,50 @@ public static class SimulatedTenant
 }
 
 /// <summary>
+/// What the profile scenario needs from a head: its own switch, its own two sign-ins, and a read
+/// of the tenant that answers false when the head did not send it.
+/// </summary>
+public sealed record ProfileHead(
+    ISessionManager Session,
+    TenantIdentityGuard Identity,
+    Func<string, Task> Switch,
+    Func<Task> ConnectTeams,
+    Func<Task> ConnectGraph,
+    Func<Task<bool>> ReadTenant);
+
+/// <summary>
 /// Runs every script in a real PowerShell engine that holds the simulated tenant. It returns what
 /// the script wrote, like the app's own host does, so a head that works with it runs its real
 /// scripts and reads their real output. Like the app's host it keeps one engine per session key:
-/// what one session holds (a sign-in, a variable) is not there in another.
+/// a variable of one session is not there in another. What the real modules keep for the whole
+/// process (the sign-ins) is in <see cref="Process"/>, which every session sees.
 /// </summary>
 public sealed class SimulatedTenantPowerShell : IPowerShellContextService
 {
     private readonly Dictionary<string, PowerShell> _sessions = new(StringComparer.Ordinal);
+    private readonly List<(Func<string, bool> Matches, string Script)> _standIns = new();
+
+    /// <summary>The state of the whole process, as <c>$global:pdProcess</c> in every session.</summary>
+    public System.Collections.Hashtable Process { get; } = System.Collections.Hashtable.Synchronized(new System.Collections.Hashtable());
+
+    /// <summary>How often a head read the tenant with <see cref="SimulatedTenant.TenantRead"/>.</summary>
+    public int TenantReads => Process["Reads"] is int reads ? reads : 0;
+
+    /// <summary>The customer whose account the operator uses at the next sign-in in the browser.</summary>
+    public void AtTheBrowser(string customer)
+        => Process["Browser"] = new System.Collections.Hashtable
+        {
+            ["Id"] = customer + "-tenant-id",
+            ["Name"] = customer + " AG",
+            ["Domain"] = customer.ToLowerInvariant() + ".com",
+            ["Account"] = "admin@" + customer.ToLowerInvariant() + ".com"
+        };
+
+    /// <summary>
+    /// Runs another script in place of one a head sends. A head's connect scripts import the real
+    /// modules by path and open a browser; the stand-in does what a finished sign-in does.
+    /// </summary>
+    public void StandIn(Func<string, bool> matches, string script) => _standIns.Add((matches, script));
     private readonly string _tenant;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private PowerShell _shell;
@@ -375,6 +527,8 @@ public sealed class SimulatedTenantPowerShell : IPowerShellContextService
     private PowerShell Open(string key)
     {
         var shell = PowerShell.Create();
+        shell.AddScript("param($process) $global:pdProcess = $process").AddArgument(Process).Invoke();
+        shell.Commands.Clear();
         shell.AddScript(_tenant).Invoke();
         Assert.True(shell.Streams.Error.Count == 0, string.Join("; ", shell.Streams.Error.Select(error => error.ToString())));
         _sessions[key] = shell;
@@ -403,7 +557,8 @@ public sealed class SimulatedTenantPowerShell : IPowerShellContextService
             _shell.Commands.Clear();
             _shell.Streams.ClearStreams();
             var output = new List<string>();
-            foreach (var item in _shell.AddScript(command).Invoke())
+            var script = _standIns.FirstOrDefault(standIn => standIn.Matches(command)).Script ?? command;
+            foreach (var item in _shell.AddScript(script).Invoke())
             {
                 if (item is not null)
                 {

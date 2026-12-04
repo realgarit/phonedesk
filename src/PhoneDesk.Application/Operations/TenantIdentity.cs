@@ -33,10 +33,32 @@ public sealed record TenantExpectation(string? Tenant, string? Account)
 }
 
 /// <summary>
-/// Reads and checks the identity of the two connections. Two things can be wrong after a sign-in
+/// What one profile signed in to while the application runs. Microsoft Teams and Microsoft Graph
+/// keep one sign-in for the whole process, so a sign-in that is in place can be the one of another
+/// profile. A part is empty when the profile did not sign in to it.
+/// </summary>
+public sealed record ProfileSignIns(string TeamsTenantId, string GraphTenantId, string GraphAccount)
+{
+    public static ProfileSignIns None { get; } = new(string.Empty, string.Empty, string.Empty);
+
+    /// <summary>True when the Teams sign-in that was read is one this profile made.</summary>
+    public bool OwnsTeams(TenantIdentityInfo identity)
+        => identity.TeamsKnown && string.Equals(TeamsTenantId, identity.TeamsTenantId.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the Graph sign-in that was read is one this profile made: the same tenant and, where both are known, the same account.</summary>
+    public bool OwnsGraph(TenantIdentityInfo identity)
+        => identity.GraphKnown &&
+           string.Equals(GraphTenantId, identity.GraphTenantId.Trim(), StringComparison.OrdinalIgnoreCase) &&
+           (string.IsNullOrWhiteSpace(GraphAccount) || string.IsNullOrWhiteSpace(identity.GraphAccount) ||
+            string.Equals(GraphAccount.Trim(), identity.GraphAccount.Trim(), StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>
+/// Reads and checks the identity of the two connections. Three things can be wrong after a sign-in
 /// that reported success: Microsoft Teams and Microsoft Graph are connected to different tenants
-/// (the browser kept the session of another customer), or the tenant is not the one the operator
-/// meant. Both are found here, before anything is changed.
+/// (the browser kept the session of another customer), the tenant is not the one the operator
+/// meant, or the sign-in in place was made for another profile. All are found here, before
+/// anything is changed.
 /// </summary>
 public static class TenantIdentity
 {
@@ -60,12 +82,63 @@ public static class TenantIdentity
         return JsonSerializer.Deserialize<TenantIdentityInfo>(json[JsonMarker.Length..], Options) ?? new TenantIdentityInfo();
     }
 
+    public const string TeamsSignInOfOtherProfile = "teamsSignInOfOtherProfile";
+    public const string GraphSignInOfOtherProfile = "graphSignInOfOtherProfile";
+    public const string IdentityUnknown = "identityUnknown";
+
+    /// <summary>The problem while it is not known what the connections of the process reach.</summary>
+    public static HolidayBlocker UnknownProblem { get; } = new(IdentityUnknown,
+        "The connections could not be read, so it is not known which organization Microsoft Teams and Microsoft Graph reach. " +
+        "Sign in to Microsoft Teams and Microsoft Graph again.");
+
     /// <summary>The reasons why nothing may be changed with these connections. Empty when all is as expected.</summary>
     public static IReadOnlyList<HolidayBlocker> Check(TenantIdentityInfo identity, TenantExpectation expectation)
+        => Check(identity, expectation, null);
+
+    /// <param name="own">
+    /// What the profile in use signed in to. A sign-in that is in place but was not made for this
+    /// profile is a problem of its own, and it is not used for the other checks. Null leaves this
+    /// check out.
+    /// </param>
+    public static IReadOnlyList<HolidayBlocker> Check(TenantIdentityInfo identity, TenantExpectation expectation, ProfileSignIns? own)
     {
         ArgumentNullException.ThrowIfNull(identity);
         ArgumentNullException.ThrowIfNull(expectation);
         var problems = new List<HolidayBlocker>();
+        if (own is not null)
+        {
+            var otherTeams = identity.TeamsKnown && !own.OwnsTeams(identity);
+            var otherGraph = identity.GraphKnown && !own.OwnsGraph(identity);
+            if (otherTeams)
+            {
+                problems.Add(new(TeamsSignInOfOtherProfile,
+                    $"Microsoft Teams is signed in to '{identity.TeamsTenantName}' ({identity.TeamsTenantId}), but that sign-in was not made for the profile in use. " +
+                    "Microsoft Teams keeps one sign-in for the whole application, so a sign-in made for another profile stays in place after a switch. " +
+                    "Sign in to Microsoft Teams again."));
+            }
+
+            if (otherGraph)
+            {
+                problems.Add(new(GraphSignInOfOtherProfile,
+                    $"Microsoft Graph is signed in to the tenant {identity.GraphTenantId} as {identity.GraphAccount}, but that sign-in was not made for the profile in use. " +
+                    "Microsoft Graph keeps one sign-in for the whole application, so a sign-in made for another profile stays in place after a switch. " +
+                    "Sign in to Microsoft Graph again."));
+            }
+
+            if (otherTeams || otherGraph)
+            {
+                // What another profile signed in to says nothing about this profile's connections.
+                identity = new TenantIdentityInfo
+                {
+                    TeamsTenantId = otherTeams ? string.Empty : identity.TeamsTenantId,
+                    TeamsTenantName = otherTeams ? string.Empty : identity.TeamsTenantName,
+                    TeamsDomains = otherTeams ? Array.Empty<string>() : identity.TeamsDomains,
+                    GraphTenantId = otherGraph ? string.Empty : identity.GraphTenantId,
+                    GraphAccount = otherGraph ? string.Empty : identity.GraphAccount
+                };
+            }
+        }
+
         if (identity.TeamsKnown && identity.GraphKnown &&
             !string.Equals(identity.TeamsTenantId, identity.GraphTenantId, StringComparison.OrdinalIgnoreCase))
         {
@@ -152,14 +225,54 @@ public static class TenantIdentity
 }
 
 /// <summary>
-/// Holds what the operator expects and what the connections are, for one session. Every change
-/// asks it first: with a problem nothing is sent to the tenant. Both heads register one instance.
+/// Holds what the operator expects, what the connections are, and which profile made each sign-in.
+/// Every change asks it first: with a problem nothing is sent to the tenant. Both heads register
+/// one instance.
 /// </summary>
+/// <remarks>
+/// The Microsoft Teams and Microsoft Graph PowerShell modules keep their sign-in in static state:
+/// one for the whole process, whatever PowerShell session a command runs in. After a profile
+/// switch the sign-in in place is therefore the last one of the process, not the one of the
+/// profile. The guard records what each profile signed in to, and a sign-in the profile in use did
+/// not make counts as a problem.
+/// </remarks>
 public sealed class TenantIdentityGuard
 {
     private readonly Lock _gate = new();
+    private readonly Dictionary<string, ProfileSignIns> _signIns = new(StringComparer.Ordinal);
     private TenantExpectation _expectation = TenantExpectation.None;
     private TenantIdentityInfo? _identity;
+    private string _profileKey = string.Empty;
+    private bool _teamsSignInToRecord;
+    private bool _graphSignInToRecord;
+    private bool _signedInOnce;
+    private bool _unknown;
+
+    /// <summary>The key of the profile in use; empty when the application works without profiles.</summary>
+    public string ProfileKey
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _profileKey;
+            }
+        }
+    }
+
+    /// <summary>What the profile in use signed in to while the application runs.</summary>
+    public ProfileSignIns OwnSignIns
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return Own();
+            }
+        }
+    }
+
+    private ProfileSignIns Own() => _signIns.TryGetValue(_profileKey, out var own) ? own : ProfileSignIns.None;
 
     public TenantExpectation Expectation
     {
@@ -190,8 +303,98 @@ public sealed class TenantIdentityGuard
         {
             lock (_gate)
             {
-                return _identity is null ? Array.Empty<HolidayBlocker>() : TenantIdentity.Check(_identity, _expectation);
+                var problems = new List<HolidayBlocker>();
+                if (_unknown)
+                {
+                    problems.Add(TenantIdentity.UnknownProblem);
+                }
+
+                if (_identity is not null)
+                {
+                    problems.AddRange(TenantIdentity.Check(_identity, _expectation, Own()));
+                }
+
+                return problems;
             }
+        }
+    }
+
+    /// <summary>
+    /// Makes a profile the one the sign-ins are counted for, and forgets the identity that was
+    /// read: it is read again for this profile. A sign-in of the profile before that was not
+    /// read yet is not recorded for it.
+    /// </summary>
+    public void UseProfile(string? key)
+    {
+        lock (_gate)
+        {
+            _profileKey = key ?? string.Empty;
+            _identity = null;
+            _teamsSignInToRecord = false;
+            _graphSignInToRecord = false;
+            _unknown = false;
+        }
+    }
+
+    /// <summary>
+    /// Call right after a Microsoft Teams sign-in of the profile in use reported success, before
+    /// the identity is read: the tenant the next read shows is recorded as this profile's.
+    /// </summary>
+    public void AcceptTeamsSignIn()
+    {
+        lock (_gate)
+        {
+            _signedInOnce = true;
+            _teamsSignInToRecord = true;
+        }
+    }
+
+    /// <summary>The same for a Microsoft Graph sign-in: tenant and account of the next read are recorded as this profile's.</summary>
+    public void AcceptGraphSignIn()
+    {
+        lock (_gate)
+        {
+            _signedInOnce = true;
+            _graphSignInToRecord = true;
+        }
+    }
+
+    /// <summary>
+    /// Call after a sign-out, or when a sign-in was given up: the process then holds no sign-in to
+    /// that service that any profile can count as its own, so every profile signs in again.
+    /// </summary>
+    public void ForgetSignIns(bool teams = true, bool graph = true)
+    {
+        lock (_gate)
+        {
+            foreach (var key in _signIns.Keys.ToList())
+            {
+                var record = _signIns[key];
+                _signIns[key] = new ProfileSignIns(
+                    teams ? string.Empty : record.TeamsTenantId,
+                    graph ? string.Empty : record.GraphTenantId,
+                    graph ? string.Empty : record.GraphAccount);
+            }
+
+            _teamsSignInToRecord &= !teams;
+            _graphSignInToRecord &= !graph;
+            if (teams && graph)
+            {
+                _unknown = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Call when the connections could not be read after a profile switch. When a sign-in was made
+    /// in this process before, it can still be in place, so nothing is sent until a read works or
+    /// both services are signed out.
+    /// </summary>
+    public void MarkUnknown()
+    {
+        lock (_gate)
+        {
+            _unknown = _signedInOnce;
         }
     }
 
@@ -207,9 +410,26 @@ public sealed class TenantIdentityGuard
 
     public void Update(TenantIdentityInfo identity)
     {
+        ArgumentNullException.ThrowIfNull(identity);
         lock (_gate)
         {
+            // A sign-in the profile in use just made: what this read shows is its own.
+            var own = Own();
+            if (_teamsSignInToRecord && identity.TeamsKnown)
+            {
+                own = own with { TeamsTenantId = identity.TeamsTenantId.Trim() };
+                _teamsSignInToRecord = false;
+            }
+
+            if (_graphSignInToRecord && identity.GraphKnown)
+            {
+                own = own with { GraphTenantId = identity.GraphTenantId.Trim(), GraphAccount = identity.GraphAccount.Trim() };
+                _graphSignInToRecord = false;
+            }
+
+            _signIns[_profileKey] = own;
             _identity = identity;
+            _unknown = false;
         }
     }
 

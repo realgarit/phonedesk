@@ -1,3 +1,4 @@
+using Moq;
 using PhoneDesk.TestShared;
 using PhoneDesk.Tests.TestSupport;
 using PhoneDesk.ViewModels;
@@ -104,53 +105,88 @@ namespace PhoneDesk.Tests
         }
 
         [Fact]
-        public async Task DesktopProfileSwitch_FindsTheSignInOfTheFirstCustomerAgain()
+        public async Task DesktopProfileSwitch_CountsOnlyTheSignInsTheProfileMade()
         {
             var file = Path.Combine(Path.GetTempPath(), "phonedesk-bothheads-" + Guid.NewGuid().ToString("N"), "profiles.json");
             try
             {
                 using var tenant = new SimulatedTenantPowerShell(SimulatedTenant.ProfileTenant);
+                // The pages' own connect commands run; only the script that opens a browser is replaced.
+                tenant.StandIn(script => script == "CONNECT TEAMS", SimulatedTenant.ConnectTeamsStandIn);
+                tenant.StandIn(script => script == "CONNECT GRAPH", SimulatedTenant.ConnectGraphStandIn);
                 var harness = new ViewModelTestHarness();
+                harness.PowerShellCommandService.Setup(commands => commands.GetConnectTeamsCommand()).Returns("CONNECT TEAMS");
+                harness.PowerShellCommandService
+                    .Setup(commands => commands.GetConnectGraphWithTokenCommand(Moq.It.IsAny<string>()))
+                    .Returns("CONNECT GRAPH");
                 var variables = new PhoneDesk.Models.PhoneManagerVariables { Customer = "contoso", CustomerGroupName = "reception" };
                 harness.SharedStateService.SetupGet(state => state.Variables).Returns(() => variables);
                 harness.SharedStateService
                     .SetupSet(state => state.Variables = Moq.It.IsAny<PhoneDesk.Models.PhoneManagerVariables>())
                     .Callback<PhoneDesk.Models.PhoneManagerVariables>(value => variables = value);
+                var graphSignIn = new Moq.Mock<PhoneDesk.Services.Interfaces.IMsalGraphAuthenticationService>();
+                graphSignIn
+                    .Setup(msal => msal.AuthenticateAsync(Moq.It.IsAny<IntPtr?>()))
+                    .ReturnsAsync((true, "test-token", "admin@example.com", null));
                 var session = new PhoneDesk.Services.SessionManager(harness.LoggingService.Object);
+                session.UpdateModulesChecked(true);
                 var identity = new PhoneDesk.Operations.TenantIdentityGuard();
+                // The real check every page asks before it sends a command.
+                var validation = new PhoneDesk.Services.ValidationService(session, identity);
                 var profiles = new PhoneDesk.Operations.TenantProfileService(new PhoneDesk.Services.FileTenantProfileStore(file));
                 var page = new ProfilesViewModel(
                     tenant, harness.PowerShellCommandService.Object, harness.LoggingService.Object,
                     session, harness.NavigationService.Object, harness.ErrorHandlingService.Object,
-                    harness.ValidationService.Object, harness.SharedStateService.Object, harness.DialogService.Object,
+                    validation, harness.SharedStateService.Object, harness.DialogService.Object,
                     translationService: harness.TranslationService, profiles: profiles,
                     tenantAsCode: new PhoneDesk.Services.TenantAsCodeService(), identityGuard: identity);
-                foreach (var customer in new[] { "Contoso", "Fabrikam" })
+                foreach (var (customer, expected) in new[] { ("Contoso", "contoso.com"), ("Fabrikam", "fabrikam.com"), ("Northwind", string.Empty) })
                 {
                     page.ProfileName = customer;
-                    page.ExpectedTenant = customer.ToLowerInvariant() + ".com";
+                    page.ExpectedTenant = expected;
                     page.CreateCommand.Execute(null);
                 }
 
-                async Task SwitchAsync(string name)
-                {
-                    page.SelectedProfile = page.Profiles.Single(row => row.Name == name);
-                    await page.SwitchCommand.ExecuteAsync(null);
-                    Assert.Equal(name, profiles.Active?.Name);
-                }
+                // The Readiness Check page is made anew each time the operator opens it.
+                GetStartedViewModel Readiness() => new(
+                    tenant, harness.PowerShellCommandService.Object, harness.LoggingService.Object,
+                    session, harness.NavigationService.Object, harness.ErrorHandlingService.Object,
+                    validation, graphSignIn.Object, translationService: harness.TranslationService, identityGuard: identity);
+                var anyPage = new TenantReadPage(
+                    tenant, harness.PowerShellCommandService.Object, harness.LoggingService.Object,
+                    session, harness.NavigationService.Object, harness.ErrorHandlingService.Object,
+                    validation, harness.TranslationService);
 
-                await SwitchAsync("Contoso");
-                SimulatedTenant.AssertNotSignedIn(session);
-                await SimulatedTenant.SignInAsync(tenant, "Contoso", Cancellation);
-
-                await SwitchAsync("Fabrikam");
-                // The session of Fabrikam is new: the sign-in of Contoso is not used for it.
-                SimulatedTenant.AssertNotSignedIn(session);
-                await SimulatedTenant.SignInAsync(tenant, "Fabrikam", Cancellation);
-
-                await SwitchAsync("Contoso");
-
-                SimulatedTenant.AssertBackOnContoso(tenant, session, identity, profiles.Find("Contoso")!.Id);
+                await SimulatedTenant.RunProfileScenarioAsync(
+                    tenant,
+                    new ProfileHead(
+                        session,
+                        identity,
+                        Switch: async name =>
+                        {
+                            page.SelectedProfile = page.Profiles.Single(row => row.Name == name);
+                            await page.SwitchCommand.ExecuteAsync(null);
+                            Assert.Equal(name, profiles.Active?.Name);
+                        },
+                        ConnectTeams: async () =>
+                        {
+                            var readiness = Readiness();
+                            Assert.True(readiness.CanConnectTeams);
+                            await readiness.ConnectTeamsCommand.ExecuteAsync(null);
+                            Assert.True(readiness.TeamsConnected, readiness.SetupGuidance);
+                            // Ready only with both sign-ins of the profile in use.
+                            Assert.Equal(readiness.GraphConnected && !readiness.HasIdentityProblem, readiness.CanProceed);
+                        },
+                        ConnectGraph: async () =>
+                        {
+                            var readiness = Readiness();
+                            Assert.True(readiness.CanConnectGraph);
+                            await readiness.ConnectGraphCommand.ExecuteAsync(null);
+                            Assert.True(readiness.GraphConnected, readiness.SetupGuidance);
+                            Assert.True(readiness.CanProceed, readiness.IdentityProblemText);
+                        },
+                        ReadTenant: anyPage.ReadAsync),
+                    profiles.Find("Contoso")!.Id);
             }
             finally
             {
@@ -160,6 +196,26 @@ namespace PhoneDesk.Tests
                     Directory.Delete(directory, recursive: true);
                 }
             }
+        }
+
+        /// <summary>Any page of the app: it sends a read of the tenant the way every page does.</summary>
+        private sealed class TenantReadPage : ViewModelBase
+        {
+            public TenantReadPage(
+                PhoneDesk.Services.Interfaces.IPowerShellContextService host,
+                PhoneDesk.Services.Interfaces.IPowerShellCommandService commands,
+                PhoneDesk.Services.Interfaces.ILoggingService logging,
+                PhoneDesk.Services.Interfaces.ISessionManager session,
+                PhoneDesk.Services.Interfaces.INavigationService navigation,
+                PhoneDesk.Services.Interfaces.IErrorHandlingService errorHandling,
+                PhoneDesk.Services.Interfaces.IValidationService validation,
+                PhoneDesk.Localization.ITranslationService translation)
+                : base(host, commands, logging, session, navigation, errorHandling, validation, translationService: translation)
+            {
+            }
+
+            public async Task<bool> ReadAsync()
+                => (await ExecutePowerShellCommandAsync(SimulatedTenant.TenantRead, "ReadTenant")).IsSuccess;
         }
 
         private static async Task EditAsync(EditSettingsViewModel page, int kindIndex, string name, IReadOnlyDictionary<string, string> changes)

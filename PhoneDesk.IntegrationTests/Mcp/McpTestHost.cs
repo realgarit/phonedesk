@@ -88,6 +88,19 @@ internal sealed class McpTestHost : IDisposable
         return this;
     }
 
+    /// <summary>
+    /// Says that the profile in use made the two sign-ins, as connect_teams and connect_graph do:
+    /// the identity that is read next is recorded as its own. Without it an identity that a test
+    /// lets the tenant return counts as the sign-in of another profile.
+    /// </summary>
+    public McpTestHost WithOwnSignIns()
+    {
+        var identity = Get<PhoneDesk.Operations.TenantIdentityGuard>();
+        identity.AcceptTeamsSignIn();
+        identity.AcceptGraphSignIn();
+        return this;
+    }
+
     /// <summary>Fills the configuration with a complete, valid test customer.</summary>
     public McpTestHost Configured()
     {

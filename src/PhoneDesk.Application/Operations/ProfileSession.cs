@@ -2,17 +2,39 @@ using PhoneDesk.Services.Interfaces;
 
 namespace PhoneDesk.Operations;
 
+/// <summary>What a profile finds when it is taken into use.</summary>
+/// <param name="IdentityRead">False when the connections could not be read.</param>
+/// <param name="TeamsConnected">True when the Microsoft Teams sign-in in place is one this profile made.</param>
+/// <param name="GraphConnected">True when the Microsoft Graph sign-in in place is one this profile made.</param>
+/// <param name="OtherTeamsTenant">The tenant of a Microsoft Teams sign-in that is in place but was made for another profile, or null.</param>
+/// <param name="OtherGraphAccount">The account of a Microsoft Graph sign-in that is in place but was made for another profile, or null.</param>
+public sealed record ProfileSessionState(
+    bool IdentityRead,
+    bool TeamsConnected,
+    bool GraphConnected,
+    string? OtherTeamsTenant,
+    string? OtherGraphAccount)
+{
+    /// <summary>True when a sign-in of another profile is still in place.</summary>
+    public bool HasSignInOfOtherProfile => OtherTeamsTenant is not null || OtherGraphAccount is not null;
+}
+
 /// <summary>
-/// Takes up the PowerShell session and the Graph sign-in of a profile. Each profile keeps its own
-/// while the application runs, so a switch back finds its connections, and the connections of one
-/// customer are never used for another. The state of the connections is read from the session
-/// alone, never carried over from the profile before. Both heads switch through this method.
+/// Takes a profile into use: its PowerShell session, its Graph sign-in client, and the check of
+/// who the connections are. Both heads switch through this method.
 /// </summary>
+/// <remarks>
+/// Each profile has its own PowerShell session (its variables and loaded modules), but Microsoft
+/// Teams and Microsoft Graph keep one sign-in for the whole process. The sign-in a profile finds
+/// after a switch is the last one of the process. It counts as connected only when this profile
+/// made it (<see cref="TenantIdentityGuard"/> keeps the record); a sign-in of another profile is
+/// reported as a problem, and nothing is sent until the operator signs in for this profile.
+/// </remarks>
 public static class ProfileSession
 {
     /// <param name="read">Runs a read-only script in the session in use and returns its output.</param>
     /// <param name="forgetTenantReads">Clears what was read from the tenant before (topology, health check).</param>
-    public static async Task UseAsync(
+    public static async Task<ProfileSessionState> UseAsync(
         string profileKey,
         IPowerShellContextService? host,
         IMsalGraphAuthenticationService? graphAuthentication,
@@ -31,7 +53,7 @@ public static class ProfileSession
         session.ResetSession();
         session.UpdateModulesChecked(modulesChecked);
         forgetTenantReads?.Invoke();
-        identity.ClearIdentity();
+        identity.UseProfile(profileKey);
 
         TenantIdentityInfo info;
         try
@@ -40,24 +62,37 @@ public static class ProfileSession
         }
         catch (InvalidDataException)
         {
-            // The connections could not be read: both stay off, and the operator signs in.
-            return;
+            // The connections could not be read: both stay off. A sign-in of the process can still
+            // be in place, so the guard blocks until the operator signs in or out.
+            identity.MarkUnknown();
+            return new ProfileSessionState(false, false, false, null, null);
         }
 
-        if (info.TeamsKnown)
+        var own = identity.OwnSignIns;
+        var teams = own.OwnsTeams(info);
+        var graph = own.OwnsGraph(info);
+        if (teams)
         {
             session.UpdateTeamsConnection(true);
             session.UpdateTenantInfo(info.TeamsTenantId, info.TeamsTenantName);
         }
 
-        if (info.GraphKnown)
+        if (graph)
         {
             session.UpdateGraphConnection(true, info.GraphAccount);
         }
 
+        // Also when a part belongs to another profile: the guard then reports it and blocks.
         if (info.TeamsKnown || info.GraphKnown)
         {
             identity.Update(info);
         }
+
+        return new ProfileSessionState(
+            true,
+            teams,
+            graph,
+            info.TeamsKnown && !teams ? (string.IsNullOrWhiteSpace(info.TeamsTenantName) ? info.TeamsTenantId : info.TeamsTenantName) : null,
+            info.GraphKnown && !graph ? (string.IsNullOrWhiteSpace(info.GraphAccount) ? info.GraphTenantId : info.GraphAccount) : null);
     }
 }

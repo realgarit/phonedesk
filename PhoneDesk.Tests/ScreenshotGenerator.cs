@@ -206,6 +206,12 @@ namespace PhoneDesk.Tests
             new("Profiles", true, "profiles-empty-de.png", "profiles-empty-de"),
             new("Profiles", true, "profiles-list-en.png", "ready-profiles-list"),
             new("Profiles", true, "profiles-list-de.png", "ready-profiles-list-de"),
+            new("Profiles", true, "navigation-help-Profiles-en.png", "navigation-help-Profiles-en"),
+            new("Profiles", true, "navigation-help-Profiles-de.png", "navigation-help-Profiles-de"),
+            new("Profiles", true, "profiles-other-profile-en.png", "otherprofile-profiles-list-en"),
+            new("Profiles", true, "profiles-other-profile-de.png", "otherprofile-profiles-list-de"),
+            new("GetStarted", true, "get-started-other-profile-en.png", "otherprofile-profiles-list-en"),
+            new("GetStarted", true, "get-started-other-profile-de.png", "otherprofile-profiles-list-de"),
             new("EditSettings", true, "edit-settings-empty-en.png", "editsettings-empty-en"),
             new("EditSettings", true, "edit-settings-empty-de.png", "editsettings-empty-de"),
             new("EditSettings", true, "edit-settings-queue-en.png", "editsettings-queue-en"),
@@ -517,6 +523,11 @@ namespace PhoneDesk.Tests
             sharedState.WizardProgress = null;
             sharedState.SetupRun = null;
             sharedState.ActiveProfileLabel = string.Empty;
+            // So does who is signed in: no shot shows the identity of the shot before.
+            var identityGuard = provider.GetRequiredService<TenantIdentityGuard>();
+            identityGuard.UseProfile(null);
+            identityGuard.ForgetSignIns();
+            identityGuard.SetExpectation(null, null);
             if (Directory.Exists(ScreenshotRunDirectory + "-profiles"))
             {
                 Directory.Delete(ScreenshotRunDirectory + "-profiles", recursive: true);
@@ -524,6 +535,17 @@ namespace PhoneDesk.Tests
             if (Directory.Exists(ScreenshotRunDirectory))
             {
                 Directory.Delete(ScreenshotRunDirectory, recursive: true);
+            }
+
+            if (scenario.StartsWith("otherprofile", StringComparison.Ordinal))
+            {
+                // A profile was taken into use while the sign-ins of another profile are in place:
+                // the modules are checked and nothing is connected for this profile.
+                sharedState.Variables = new PhoneManagerVariables();
+                session.ResetSession();
+                session.UpdateModulesChecked(true);
+                SeedRuns(provider, scenario);
+                return;
             }
 
             if (scenario.StartsWith("ready", StringComparison.Ordinal)
@@ -751,6 +773,9 @@ namespace PhoneDesk.Tests
                 // The page shows who the connections are, and a tenant that is not the expected one.
                 var mismatch = scenario.StartsWith("ready-identitymismatch", StringComparison.Ordinal);
                 var guard = provider.GetRequiredService<TenantIdentityGuard>();
+                // The profile in use made both sign-ins.
+                guard.AcceptTeamsSignIn();
+                guard.AcceptGraphSignIn();
                 guard.Update(new TenantIdentityInfo
                 {
                     TeamsTenantId = "6f1c2a9e-0d4b-4c35-9a51-2b7e0c8d1f43",
@@ -1261,6 +1286,26 @@ namespace PhoneDesk.Tests
                         holidayManager.OpenRetireCommand.Execute(null);
                         holidayManager.CheckForDisplay();
                     }
+                    break;
+
+                case GetStartedViewModel otherProfile when scenario.StartsWith("otherprofile", StringComparison.Ordinal):
+                    // The sign-ins in place were made for another profile: the page names both and is not ready.
+                    provider.GetRequiredService<TenantIdentityGuard>().Update(new TenantIdentityInfo
+                    {
+                        TeamsTenantId = "2b7e0c8d-9a51-4c35-0d4b-6f1c2a9e1f43",
+                        TeamsTenantName = "Fabrikam Inc",
+                        TeamsDomains = new[] { "fabrikam.onmicrosoft.com" },
+                        GraphTenantId = "2b7e0c8d-9a51-4c35-0d4b-6f1c2a9e1f43",
+                        GraphAccount = "admin@fabrikam.onmicrosoft.com"
+                    });
+                    otherProfile.ExpectedTenant = "contoso.com";
+                    break;
+
+                case ProfilesViewModel profilesPage when scenario.StartsWith("otherprofile", StringComparison.Ordinal):
+                    // The status after a switch that found the sign-ins of another profile.
+                    profilesPage.StatusMessage = provider.GetRequiredService<ITranslationService>().Get(
+                        UiTextKey.ProfilesSwitchedOtherSignInStatus,
+                        new Dictionary<string, object?> { ["name"] = "Contoso Produktion", ["tenant"] = "Fabrikam Inc" });
                     break;
 
                 case GetStartedViewModel readiness when scenario.StartsWith("getstarted-teams-pending", StringComparison.Ordinal):

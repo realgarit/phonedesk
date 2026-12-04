@@ -133,10 +133,11 @@ public sealed class TenantConnectionService
     /// <summary>
     /// Gives up the Microsoft Teams sign-in that is open. The sign-in holds its PowerShell session
     /// and cannot be stopped, so the session is given up as a whole and a new one takes its place.
-    /// Both connections of that session are lost: Microsoft Teams and Microsoft Graph need a new
-    /// sign-in (the Graph sign-in is usually silent, because its account is still known). Whatever
-    /// the old window reports later reaches nobody. Returns false when no Teams sign-in was open,
-    /// or when the host cannot start a new session.
+    /// Microsoft Teams and Microsoft Graph need a new sign-in (the Graph sign-in is usually silent,
+    /// because its account is still known). The old window can still finish later and put its
+    /// sign-in in place for the whole process, so no profile counts a Microsoft Teams sign-in as
+    /// its own any more: each signs in again. Returns false when no Teams sign-in was open, or
+    /// when the host cannot start a new session.
     /// </summary>
     public bool AbandonTeamsSignIn()
     {
@@ -156,16 +157,17 @@ public sealed class TenantConnectionService
     }
 
     /// <summary>
-    /// Takes up the PowerShell session and the Graph sign-in of a profile. Each profile keeps its
-    /// own while the application runs, so after a switch back its connections are there again
-    /// without a sign-in. The state of the connections is read from the session, never carried over
-    /// from the profile before.
+    /// Takes a profile into use: its PowerShell session and its Graph sign-in client. Microsoft
+    /// Teams and Microsoft Graph keep one sign-in for the whole process, so the sign-in the
+    /// profile finds is the last one of the process. It counts as connected only when this profile
+    /// made it; a sign-in of another profile is reported, and nothing is sent until connect_teams
+    /// and connect_graph ran for this profile.
     /// </summary>
-    public async Task<ConnectionOutcome> UseProfileSessionAsync(string profileKey, CancellationToken cancellationToken)
+    public async Task<(ConnectionOutcome Outcome, ProfileSessionState State)> UseProfileSessionAsync(string profileKey, CancellationToken cancellationToken)
     {
         if (TeamsSignInOpen)
         {
-            return Waiting(TeamsSignInOpenMessage);
+            return (Waiting(TeamsSignInOpenMessage), new ProfileSessionState(false, false, false, null, null));
         }
 
         lock (_gate)
@@ -173,7 +175,7 @@ public sealed class TenantConnectionService
             _pendingGraphSignIn = null;
         }
 
-        await ProfileSession.UseAsync(
+        var state = await ProfileSession.UseAsync(
             profileKey, _host, _graphAuthentication, _session, _identity,
             async script =>
             {
@@ -186,9 +188,37 @@ public sealed class TenantConnectionService
                 _topologyCache.Clear();
                 _healthCheckCache.Clear();
             });
-        return Ok(_session.TeamsConnected || _session.GraphConnected
-            ? "The profile's connections are in use again."
-            : "The profile has no connection yet. Sign in to Microsoft Teams and Microsoft Graph.");
+        return (Ok(ProfileMessage(state)), state);
+    }
+
+    private static string ProfileMessage(ProfileSessionState state)
+    {
+        if (!state.IdentityRead)
+        {
+            return "The connections could not be read. Sign in with connect_teams and connect_graph; nothing is sent to a tenant before that.";
+        }
+
+        if (state.HasSignInOfOtherProfile)
+        {
+            var other = string.Join(" and ", new[]
+            {
+                state.OtherTeamsTenant is null ? null : $"Microsoft Teams: {state.OtherTeamsTenant}",
+                state.OtherGraphAccount is null ? null : $"Microsoft Graph: {state.OtherGraphAccount}"
+            }.Where(part => part is not null));
+            return "Microsoft Teams and Microsoft Graph keep one sign-in for the whole server, and the sign-in in place was made for another profile " +
+                   $"({other}). It is not used for this profile, and nothing is sent to a tenant until you sign in for this profile: call " +
+                   (state.OtherTeamsTenant is not null && state.OtherGraphAccount is not null ? "connect_teams, then connect_graph."
+                       : state.OtherTeamsTenant is not null ? "connect_teams." : "connect_graph.");
+        }
+
+        if (state.TeamsConnected && state.GraphConnected)
+        {
+            return "The sign-ins in place were made for this profile: Microsoft Teams and Microsoft Graph are connected.";
+        }
+
+        return state.TeamsConnected ? "Microsoft Teams is connected for this profile. Sign in to Microsoft Graph with connect_graph."
+            : state.GraphConnected ? "Microsoft Graph is connected for this profile. Sign in to Microsoft Teams with connect_teams."
+            : "The profile has no connection yet. Sign in with connect_teams and connect_graph.";
     }
 
     /// <summary>Forgets the connection state and everything read from the tenant. The module check stays.</summary>
@@ -200,6 +230,8 @@ public sealed class TenantConnectionService
         _topologyCache.Clear();
         _healthCheckCache.Clear();
         _identity.ClearIdentity();
+        // The sign-in that was given up can still finish and replace the one of the process.
+        _identity.ForgetSignIns(teams: true, graph: false);
     }
 
     /// <summary>
@@ -292,7 +324,9 @@ public sealed class TenantConnectionService
             _session.UpdateTenantInfo(tenant.Id, tenant.Name);
         }
 
-        return await WithIdentityAsync("Connected to Microsoft Teams.", cancellationToken);
+        // The profile in use made this sign-in: what the identity read shows now is its own.
+        _identity.AcceptTeamsSignIn();
+        return await WithIdentityAsync("Connected to Microsoft Teams.", TenantIdentity.GraphSignInOfOtherProfile, cancellationToken);
     }
 
     public async Task<ConnectionOutcome> ConnectGraphAsync(CancellationToken cancellationToken)
@@ -351,10 +385,13 @@ public sealed class TenantConnectionService
             cancellationToken);
         var connected = outcome.Result.HasSuccessMarker;
         _session.UpdateGraphConnection(connected, authentication.Account);
+        if (!connected)
+        {
+            return Fail("Microsoft Graph could not be connected.", outcome.Result.ErrorMessage ?? outcome.Result.RawOutput);
+        }
 
-        return connected
-            ? await WithIdentityAsync("Connected to Microsoft Graph.", cancellationToken)
-            : Fail("Microsoft Graph could not be connected.", outcome.Result.ErrorMessage ?? outcome.Result.RawOutput);
+        _identity.AcceptGraphSignIn();
+        return await WithIdentityAsync("Connected to Microsoft Graph.", TenantIdentity.TeamsSignInOfOtherProfile, cancellationToken);
     }
 
     /// <summary>Signs out of both services and forgets everything cached for the tenant.</summary>
@@ -377,6 +414,8 @@ public sealed class TenantConnectionService
         _topologyCache.Clear();
         _healthCheckCache.Clear();
         _identity.ClearIdentity();
+        // The sign-out is for the whole process: no profile has a sign-in of its own after it.
+        _identity.ForgetSignIns();
         lock (_gate)
         {
             _pendingGraphSignIn = null;
@@ -414,17 +453,23 @@ public sealed class TenantConnectionService
 
     /// <summary>
     /// A sign-in that worked is still a failure for the caller when it reached another tenant or
-    /// account than expected, or when the two connections are in different tenants.
+    /// account than expected, or when the two connections are in different tenants. That the other
+    /// service still has the sign-in of another profile is no failure of this sign-in: the result
+    /// says which sign-in is still to do.
     /// </summary>
-    private async Task<ConnectionOutcome> WithIdentityAsync(string message, CancellationToken cancellationToken)
+    private async Task<ConnectionOutcome> WithIdentityAsync(string message, string otherServiceCode, CancellationToken cancellationToken)
     {
         await RefreshIdentityAsync(cancellationToken);
         var problems = _identity.Problems;
-        return problems.Count == 0
-            ? Ok(message)
-            : Fail(
-                message + " But it is not the expected identity, so no change will be sent until this is corrected.",
-                string.Join(" ", problems.Select(problem => problem.Message)));
+        if (problems.Count == 0)
+        {
+            return Ok(message);
+        }
+
+        var text = string.Join(" ", problems.Select(problem => problem.Message));
+        return problems.All(problem => problem.Code == otherServiceCode)
+            ? Ok(message + " One sign-in is still to do before anything is sent: " + text)
+            : Fail(message + " But the connections are not as they must be, so nothing will be sent until this is corrected.", text);
     }
 
     private ConnectionOutcome Ok(string message) => new(true, message, null, GetStatus());

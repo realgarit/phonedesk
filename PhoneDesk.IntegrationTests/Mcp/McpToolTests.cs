@@ -381,6 +381,13 @@ public sealed class McpToolTests
         var informational = McpTestHost.Parse(await tools.BackupTenant(Cancellation));
         Assert.True(informational.GetProperty("success").GetBoolean(), informational.GetRawText());
 
+        // A call queue without agents, for example one that sends every call to a shared voicemail.
+        host.PowerShell.Respond(callQueues,
+            "WARNING: No Distribution Lists or Users added to callqueue. There will be no agents to call.\n" +
+            "DOCDATA_CQ_START\nDOCDATA_CQ_END");
+        var agentless = McpTestHost.Parse(await tools.BackupTenant(Cancellation));
+        Assert.True(agentless.GetProperty("success").GetBoolean(), agentless.GetRawText());
+
         host.PowerShell.Respond(callQueues, "WARNING: More results are available.\nDOCDATA_CQ_START\nDOCDATA_CQ_END");
         var unknown = McpTestHost.Parse(await tools.BackupTenant(Cancellation));
         Assert.False(unknown.GetProperty("success").GetBoolean());

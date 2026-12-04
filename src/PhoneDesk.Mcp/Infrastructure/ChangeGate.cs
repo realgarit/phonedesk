@@ -179,7 +179,7 @@ internal sealed class ChangeGate
             backupNote = backup is not null
                 ? null
                 : scopedBackup is not null
-                    ? "The full tenant backup could not be taken. A backup of the auto attendants and schedules this change touches was written instead; it does not hold the rest of the tenant."
+                    ? "The full tenant backup could not be taken. A backup of the objects this change touches was written instead; it does not hold the rest of the tenant."
                     : "The automatic backup is switched off."
         };
     }

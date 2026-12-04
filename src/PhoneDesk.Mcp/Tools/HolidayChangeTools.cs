@@ -196,6 +196,108 @@ internal sealed class HolidayChangeTools
             });
         });
 
+    [McpServerTool(Name = "rename_holiday_schedule", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("Gives a holiday schedule that exists another name, and renames the holiday call flow and its menu on every auto attendant that uses the schedule, so that all three names agree. Callers hear no difference: the dates, the greeting and the call handling stay as they are. By default the names of the call flow and the menu follow the schedule: the old schedule name inside them, or the number that differs between the old and the new schedule name (the year), is replaced; a name that holds neither stays. To set the name of the call flows and menus directly, give callFlowName; with callFlowName and without newName the schedule keeps its name, which repairs a call flow or menu that still carries last year's name. A call flow that another schedule of the auto attendant uses too is left as it is and reported. The first call shows the old and the new name of the schedule and, per auto attendant, of the call flow and the menu. A name that another schedule has already is refused. The call flows are saved first and the schedule last, so when one auto attendant cannot be saved the schedule keeps its name and the same call can run again. After the save the server reads the tenant again and reports every name that is not as planned. The preview also holds warnings, which do not stop the change: an auto attendant with an authorized user that no longer exists (Teams can refuse to save it until the user is taken off the auto attendant), and a call flow name that another call flow of the same auto attendant has already." + TwoCalls)]
+    public Task<string> RenameHolidaySchedule(
+        [Description("ID of the schedule (list_holiday_schedules).")] string scheduleId,
+        [Description("The new name of the schedule. Omit to keep the name and change only the call flows.")] string? newName = null,
+        [Description("False to rename the schedule only and leave the call flows and menus as they are.")] bool renameCallFlows = true,
+        [Description("The name every holiday call flow of this schedule and its menu get. Omit to let both follow the schedule name.")] string? callFlowName = null,
+        [Description(PlanIdDescription)] string? planId = null,
+        CancellationToken cancellationToken = default)
+        => McpJson.RunAsync(async () =>
+        {
+            var request = new RenameRequest(
+                HolidayCallHandling.RequireId(scheduleId, "a schedule"),
+                string.IsNullOrWhiteSpace(newName) ? null : newName.Trim(),
+                renameCallFlows,
+                string.IsNullOrWhiteSpace(callFlowName) ? null : callFlowName.Trim());
+            // With the authorized users: one that no longer exists makes Teams refuse the save, and the preview says so.
+            var state = await _reader.ReadAsync(null, includeAutoAttendants: true, checkAuthorizedUsers: true, cancellationToken);
+            var assessment = HolidayScheduleOperations.AssessRename(state, request);
+            var preview = RenamePreview(assessment);
+            if (assessment.Blockers.Count > 0)
+            {
+                return Blocked(assessment.Blockers, preview);
+            }
+
+            if (assessment.NoChange)
+            {
+                return new { status = "noChange", success = true, note = "The schedule, its call flows and their menus have these names already. Nothing was changed.", preview };
+            }
+
+            var schedule = assessment.Schedule!;
+            var toSave = assessment.ToSave;
+            var applied = false;
+            var outcome = await _changes.PlanOrApplyAsync(
+                new ChangeRequest(
+                    "RenameHolidaySchedule",
+                    schedule.Name,
+                    HolidayScheduleOperations.GetRenameCommand(assessment),
+                    (assessment.RenamesSchedule
+                        ? $"Rename schedule '{schedule.Name}' to '{assessment.NewScheduleName}'."
+                        : $"Schedule '{schedule.Name}' keeps its name.") +
+                    $" Rename the holiday call flow or its menu on {toSave.Count} auto attendant(s). Callers hear no difference.")
+                {
+                    ApprovedState = HolidayScheduleOperations.ApprovedState(assessment),
+                    ScopedBackupAsync = _backups.For(toSave.Select(flow => flow.AutoAttendantId), new[] { schedule.Id }),
+                    OnSuccess = _ => applied = true,
+                    // Teams can report an error after it saved. The names in the tenant decide.
+                    ChangeWasMadeDespiteError = async (_, token) =>
+                        HolidayScheduleOperations.RenameLeftovers(await _reader.ReadAsync(null, true, false, token), assessment).Count == 0
+                },
+                planId,
+                cancellationToken);
+            if (string.IsNullOrWhiteSpace(planId))
+            {
+                return new { preview, plan = outcome };
+            }
+
+            // Also after a failure: some auto attendants can be saved when another one is not.
+            var after = await _reader.ReadAsync(null, includeAutoAttendants: true, checkAuthorizedUsers: false, cancellationToken);
+            var leftovers = HolidayScheduleOperations.RenameLeftovers(after, assessment);
+            return McpJson.With(outcome, "verification", new
+            {
+                namesAsPlanned = leftovers.Count == 0,
+                notAsPlanned = leftovers,
+                scheduleName = after.FindSchedule(schedule.Id)?.Name,
+                callFlows = toSave.Select(flow =>
+                {
+                    var saved = after.FindAutoAttendant(flow.AutoAttendantId)?.FindCallFlow(flow.CallFlowId);
+                    return new { autoAttendant = flow.AutoAttendantName, callFlowName = saved?.Name, menuName = saved?.MenuName };
+                }).ToList(),
+                retry = applied || leftovers.Count == 0
+                    ? null
+                    : "Call the tool again without planId: names that are set already are skipped."
+            });
+        });
+
+    private static object RenamePreview(RenameAssessment assessment)
+        => new
+        {
+            schedule = assessment.Schedule is null
+                ? null
+                : new
+                {
+                    id = assessment.Schedule.Id,
+                    name = assessment.Schedule.Name,
+                    newName = assessment.NewScheduleName,
+                    renamed = assessment.RenamesSchedule
+                },
+            callFlows = assessment.CallFlows.Select(flow => new
+            {
+                autoAttendantId = flow.AutoAttendantId,
+                autoAttendant = flow.AutoAttendantName,
+                callFlowName = flow.CallFlowName,
+                newCallFlowName = flow.NotRenamed is null ? flow.NewCallFlowName : flow.CallFlowName,
+                menuName = flow.MenuName,
+                newMenuName = flow.NotRenamed is null ? flow.NewMenuName : flow.MenuName,
+                changes = flow.Changes,
+                notRenamed = flow.NotRenamed
+            }).ToList(),
+            warnings = assessment.Warnings.Select(warning => new { code = warning.Code, message = warning.Message }).ToList()
+        };
+
     [McpServerTool(Name = "retire_holiday_schedules", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true)]
     [Description("Retires holiday schedules that exist: takes each one off every auto attendant that uses it as a holiday, and deletes the schedule. DELETES OBJECTS THAT THIS SERVER DID NOT CREATE: it needs the user's agreement for exactly the schedules named, by ID. The first call shows every schedule with its dates, whether all dates have passed, and every auto attendant link that would be removed; a call flow is removed only when no link that stays uses it. A schedule with a date that has not passed is refused unless allowNotExpired is true. A schedule that is used as opening hours, or by something that is not an auto attendant, is refused. Schedules you do not name are not touched. After the save the server reads the tenant again and reports schedules and links that are still there; calling it again with the same schedules retries only what is left. A deleted schedule cannot be restored; the backup taken before the change holds its dates." + TwoCalls)]
     public Task<string> RetireHolidaySchedules(

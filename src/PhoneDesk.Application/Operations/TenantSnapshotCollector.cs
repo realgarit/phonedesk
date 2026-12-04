@@ -20,7 +20,9 @@ public sealed class TenantSnapshotCollector
     /// </summary>
     private static readonly string[] InformationalWarnings =
     {
-        "ConferenceMode is turned on for this callqueue"
+        "ConferenceMode is turned on for this callqueue",
+        // A call queue without agents, for example one that sends every call to a shared voicemail.
+        "No Distribution Lists or Users added to callqueue"
     };
 
     private readonly IDocumentationScriptBuilder _documentationScripts;

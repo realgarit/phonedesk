@@ -27,7 +27,10 @@ internal sealed class McpTestHost : IDisposable
     private readonly bool _keepDataDirectory;
 
     /// <param name="keepDataDirectory">True to leave the data directory in place, for a test that starts a second server on it.</param>
-    public McpTestHost(bool skipBackup = true, bool allowDeleteExisting = false, string? dataDirectory = null, bool keepDataDirectory = false, IPowerShellContextService? powerShell = null)
+    /// <param name="readOnly">True for a server that only reads a tenant, as started with PHONEDESK_MCP_READ_ONLY.</param>
+    public McpTestHost(
+        bool skipBackup = true, bool allowDeleteExisting = false, string? dataDirectory = null, bool keepDataDirectory = false,
+        IPowerShellContextService? powerShell = null, bool readOnly = false)
     {
         _keepDataDirectory = keepDataDirectory;
         DataDirectory = dataDirectory ?? Path.Combine(Path.GetTempPath(), "phonedesk-mcp-tests", Guid.NewGuid().ToString("N"));
@@ -36,9 +39,11 @@ internal sealed class McpTestHost : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddPhoneDeskMcp();
-        Replace<McpEnvironment>(services, new McpEnvironment(DataDirectory, skipBackup, allowDeleteExisting));
+        Replace<McpEnvironment>(services, new McpEnvironment(DataDirectory, skipBackup, allowDeleteExisting, readOnly));
         // A test can bring a host that runs the scripts in a real engine; the scripted one is the default.
-        Replace<IPowerShellContextService>(services, powerShell ?? PowerShell);
+        // The server puts its read-only check in front of the host, so the test host does the same.
+        Replace<IPowerShellContextService>(
+            services, ServiceRegistration.HostFor(new PhoneDesk.Operations.TenantAccessMode(readOnly), powerShell ?? PowerShell));
         Replace<IMsalGraphAuthenticationService>(services, GraphAuthentication);
         Replace<IAuditLog>(services, new FileAuditLog(Path.Combine(DataDirectory, "audit")));
         Replace<ITenantHealthPreferencesStore>(services, new TenantHealthPreferencesStore(DataDirectory));

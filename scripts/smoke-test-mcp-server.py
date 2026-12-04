@@ -5,7 +5,9 @@ Usage: smoke-test-mcp-server.py <publish dir>
 
 The test needs no tenant and no sign-in: it runs the protocol handshake, lists the tools, and
 calls two tools that work offline. It fails when the server does not start, writes anything
-except protocol messages to stdout, or lists fewer tools than expected.
+except protocol messages to stdout, or lists fewer tools than expected. It then starts the
+server a second time in read-only mode (PHONEDESK_MCP_READ_ONLY) and fails when that server
+lists a tool that changes.
 """
 import json
 import os
@@ -25,6 +27,21 @@ EXPECTED_TOOLS = {
     "edit_holiday_schedule_dates", "replace_holiday_greeting", "retire_holiday_schedules", "rollout_holiday_call_handling",
 }
 
+# What a read-only server must offer, and what it must never offer.
+READ_ONLY_TOOLS = {
+    "session_status", "check_modules", "connect_teams", "connect_graph", "disconnect", "restart_sign_in",
+    "tenant_overview", "tenant_identity", "run_health_check", "backup_tenant", "export_tenant_report",
+    "list_holiday_schedules", "holiday_call_handling", "list_phone_numbers", "list_audio_files",
+    "get_call_queue_settings", "get_auto_attendant_settings",
+}
+CHANGING_TOOLS = {
+    "configuration_update", "guided_setup_run_step", "create_call_queue", "create_auto_attendant",
+    "delete_call_queue", "bulk_setup", "save_profile", "switch_profile", "remove_profile",
+    "edit_call_queue", "edit_auto_attendant", "rollback_setup_run", "copy_holiday_call_handling",
+    "set_phone_number_assignment", "remove_phone_number_assignment", "edit_holiday_schedule_dates",
+    "replace_holiday_greeting", "retire_holiday_schedules", "rollout_holiday_call_handling",
+}
+
 
 def main() -> int:
     publish_dir = sys.argv[1]
@@ -36,7 +53,14 @@ def main() -> int:
         print(f"No MCP server executable in {publish_dir}", file=sys.stderr)
         return 1
 
+    return run(executable, read_only=False) or run(executable, read_only=True)
+
+
+def run(executable: str, read_only: bool) -> int:
     environment = dict(os.environ, PHONEDESK_MCP_DATA_DIR=tempfile.mkdtemp(prefix="phonedesk-mcp-smoke-"))
+    environment.pop("PHONEDESK_MCP_READ_ONLY", None)
+    if read_only:
+        environment["PHONEDESK_MCP_READ_ONLY"] = "1"
     server = subprocess.Popen(
         [os.path.abspath(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env=environment)
@@ -71,19 +95,23 @@ def main() -> int:
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tools = {tool["name"] for tool in read(2)["result"]["tools"]}
 
-        missing = EXPECTED_TOOLS - tools
+        missing = (READ_ONLY_TOOLS if read_only else EXPECTED_TOOLS) - tools
         if missing:
             raise RuntimeError(f"Tools missing from the server: {sorted(missing)}")
+        if read_only and tools & CHANGING_TOOLS:
+            raise RuntimeError(f"A read-only server lists tools that change: {sorted(tools & CHANGING_TOOLS)}")
 
         status = call(3, "session_status")
         if status.get("teamsConnected") is not False:
             raise RuntimeError(f"Unexpected session status: {status}")
+        if status.get("mode") != ("readOnly" if read_only else "readWrite"):
+            raise RuntimeError(f"Unexpected mode in the session status: {status.get('mode')}")
         configuration = call(4, "configuration_get")
         if configuration["document"]["kind"] != "phonedesk.configuration":
             raise RuntimeError("configuration_get did not return a configuration document.")
 
-        print(f"MCP server {initialize['serverInfo']['name']} {initialize['serverInfo']['version']}: "
-              f"{len(tools)} tools, handshake and offline calls OK.")
+        print(f"MCP server {initialize['serverInfo']['name']} {initialize['serverInfo']['version']}"
+              f"{' (read-only)' if read_only else ''}: {len(tools)} tools, handshake and offline calls OK.")
         return 0
     except Exception as error:  # the smoke test reports any failure as a failed step
         print(f"MCP server smoke test failed: {error}", file=sys.stderr)

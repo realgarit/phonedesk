@@ -139,6 +139,8 @@ namespace PhoneDesk.Tests
             new("Welcome", false, "navigation-light-tour-Welcome-en.png", "navigation-tour-Welcome-en"),
             new("Welcome", true, "shell-settings-en.png", "settings-en"),
             new("Welcome", true, "shell-settings-de.png", "settings-de"),
+            new("Welcome", true, "shell-settings-read-only-window-en.png", "settings-read-only-window-en"),
+            new("Welcome", true, "shell-settings-read-only-window-de.png", "settings-read-only-window-de"),
             new("Welcome", true, "welcome.png"),
             new("Welcome", true, "welcome-de.png", "novice-de"),
             new("Welcome", true, "welcome-basics-en.png", "novice-basics-en"),
@@ -294,6 +296,13 @@ namespace PhoneDesk.Tests
             new("Welcome", true, "task6-error-dialog-en.png", "task6-error-en"),
             new("Welcome", true, "task6-error-dialog-de.png", "task6-error-de"),
             new("Welcome", false, "welcome-light.png"),
+            // A window started with --read-only: the badge in the brand block and the banner above every page.
+            new("Welcome", true, "readonly-welcome-en.png", "readonly-welcome-en"),
+            new("Welcome", true, "readonly-welcome-de.png", "readonly-welcome-de"),
+            new("GetStarted", true, "readonly-readiness-en.png", "readonly-readiness-en"),
+            new("GetStarted", true, "readonly-readiness-de.png", "readonly-readiness-de"),
+            new("Dashboard", false, "readonly-dashboard-light-en.png", "readonly-dashboard-light-en"),
+            new("Dashboard", false, "readonly-dashboard-light-de.png", "readonly-dashboard-light-de"),
         };
 
         [Fact]
@@ -361,9 +370,10 @@ namespace PhoneDesk.Tests
             foreach (var shot in Shots.Where(s => string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SCREENSHOT_FILTER"))
                 || Environment.GetEnvironmentVariable("SCREENSHOT_FILTER")!.Split(',').Any(prefix => s.FileName.StartsWith(prefix, StringComparison.Ordinal))))
             {
-                if (shot.Scenario.StartsWith("task6-", StringComparison.Ordinal))
+                var readOnlyWindow = shot.Scenario.StartsWith("readonly-", StringComparison.Ordinal);
+                if (readOnlyWindow || shot.Scenario.StartsWith("task6-", StringComparison.Ordinal))
                 {
-                    using var isolatedProvider = BuildProvider();
+                    using var isolatedProvider = BuildProvider(readOnlyWindow);
                     ((App)app).Services = isolatedProvider;
                     app.Resources["TranslationCatalog"] = isolatedProvider.GetRequiredService<ITranslationService>().Text;
 
@@ -373,6 +383,10 @@ namespace PhoneDesk.Tests
                     SelectNav(isolated.NavigationList, shot.Page);
                     PumpRender();
                     ApplyPostNavigationScenario(isolatedProvider, isolated.Window, isolated.ViewModel, shot.Scenario);
+                    if (readOnlyWindow)
+                    {
+                        AssertReadOnlyWindowSaysSo(isolated.Window);
+                    }
 
                     if (!CaptureShot(isolated.Window, shot, outDir, out var isolatedStats))
                     {
@@ -672,6 +686,18 @@ namespace PhoneDesk.Tests
                 || string.Equals(scenario, "settings-de", StringComparison.Ordinal))
             {
                 mainWindowViewModel.IsSettingsOpen = true;
+                return;
+            }
+
+            if (scenario.StartsWith("settings-read-only-window-", StringComparison.Ordinal))
+            {
+                // The row that opens a read-only window lies below the first screen of the settings.
+                mainWindowViewModel.IsSettingsOpen = true;
+                PumpRender();
+                var row = window.GetVisualDescendants().OfType<StackPanel>().Single(panel => panel.Name == "ReadOnlyWindowRow");
+                Assert.True(row.IsVisible);
+                row.BringIntoView();
+                PumpRender();
                 return;
             }
 
@@ -1421,6 +1447,23 @@ namespace PhoneDesk.Tests
                 "The same-organization instruction must be visible above the setup and sign-in actions.");
         }
 
+        /// <summary>A read-only window shows its badge and its banner inside the window, and names the mode in its title.</summary>
+        private static void AssertReadOnlyWindowSaysSo(MainWindow window)
+        {
+            PumpRender();
+            foreach (var name in new[] { "ReadOnlyBadge", "ReadOnlyBanner" })
+            {
+                var control = window.GetVisualDescendants().OfType<Border>().Single(border => border.Name == name);
+                Assert.True(control.IsEffectivelyVisible, name + " must be visible in a read-only window.");
+                var position = control.TranslatePoint(default, window)!.Value;
+                Assert.True(position.X >= 0 && position.Y >= 0, name + " must lie inside the window.");
+                Assert.True(position.X + control.Bounds.Width <= window.Bounds.Width, name + " must not be cut off at the right.");
+                Assert.True(position.Y + control.Bounds.Height <= window.Bounds.Height, name + " must not be cut off at the bottom.");
+            }
+
+            Assert.NotEqual("PhoneDesk", window.Title);
+        }
+
         private static ShotContext CreateShotContext(ServiceProvider provider)
         {
             var vm = provider.GetRequiredService<MainWindowViewModel>();
@@ -1898,7 +1941,7 @@ namespace PhoneDesk.Tests
                 && purple > 200;
         }
 
-        private static ServiceProvider BuildProvider()
+        private static ServiceProvider BuildProvider(bool readOnly = false)
         {
             var services = new ServiceCollection();
 
@@ -1907,7 +1950,7 @@ namespace PhoneDesk.Tests
             var programType = rootAssembly.GetType("PhoneDesk.Program", throwOnError: true)!;
             var configure = programType.GetMethod("ConfigureServices", BindingFlags.NonPublic | BindingFlags.Static)
                 ?? throw new InvalidOperationException("PhoneDesk.Program.ConfigureServices not found.");
-            configure.Invoke(null, new object[] { services });
+            configure.Invoke(null, new object[] { services, new PhoneDesk.Operations.TenantAccessMode(readOnly) });
 
             // Swap the only services that would touch PowerShell / MSAL-Graph / the network.
             ReplaceSingleton<IUserPreferencesStore>(services, new ScreenshotPreferences());

@@ -1545,5 +1545,13 @@
   "DayThursday": "Thursday",
   "DayFriday": "Friday",
   "DaySaturday": "Saturday",
-  "DaySunday": "Sunday"
+  "DaySunday": "Sunday",
+  "MainWindowTitleReadOnly": "PhoneDesk (read-only)",
+  "MainReadOnlyBadge": "READ-ONLY",
+  "MainReadOnlyBanner": "This window only reads a tenant. It cannot change it.",
+  "MainReadOnlyWindowOpenedLog": "A read-only window was opened",
+  "MainReadOnlyWindowFailedLog": "The read-only window could not be opened: {error}",
+  "SettingsReadOnlyWindowTitle": "Read-only window",
+  "SettingsReadOnlyWindowDescription": "Opens a second PhoneDesk window with its own sign-in. It only reads a tenant and cannot change it. Use it for a tenant that must stay as it is, for example the source of a migration.",
+  "SettingsReadOnlyWindowOpen": "Open a read-only window"
 }

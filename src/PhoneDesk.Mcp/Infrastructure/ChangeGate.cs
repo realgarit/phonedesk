@@ -61,11 +61,14 @@ internal sealed class ChangeGate
     private readonly TenantGateway _tenant;
     private readonly TimeProvider _time;
     private readonly IPowerShellContextService? _host;
+    private readonly TenantAccessMode _mode;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, StoredPlan> _plans = new(StringComparer.Ordinal);
 
-    public ChangeGate(ITenantCommandRunner runner, TenantGateway tenant, TimeProvider time, IPowerShellContextService? host = null)
+    public ChangeGate(
+        ITenantCommandRunner runner, TenantGateway tenant, TimeProvider time, IPowerShellContextService? host = null, TenantAccessMode? mode = null)
     {
+        _mode = mode ?? TenantAccessMode.ReadWrite;
         _host = host;
         _runner = runner;
         _tenant = tenant;
@@ -75,6 +78,13 @@ internal sealed class ChangeGate
     public async Task<object> PlanOrApplyAsync(ChangeRequest request, string? planId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // Before a plan is made: a read-only server shows no script that it would never run.
+        if (_mode.ReadOnly)
+        {
+            throw new InvalidOperationException(TenantAccessMode.ReadOnlyServerRefusal);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Script))
         {
             throw new InvalidOperationException("No script could be built for this operation.");

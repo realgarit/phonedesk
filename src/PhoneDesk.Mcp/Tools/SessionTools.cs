@@ -10,23 +10,30 @@ internal sealed class SessionTools
     private readonly TenantConnectionService _connection;
     private readonly TenantGateway _tenant;
     private readonly PhoneDesk.Services.Interfaces.IBundledModuleVersionService _moduleVersions;
+    private readonly TenantAccessMode _mode;
 
     public SessionTools(
         TenantConnectionService connection,
         TenantGateway tenant,
-        PhoneDesk.Services.Interfaces.IBundledModuleVersionService moduleVersions)
+        PhoneDesk.Services.Interfaces.IBundledModuleVersionService moduleVersions,
+        TenantAccessMode mode)
     {
+        _mode = mode;
         _connection = connection;
         _tenant = tenant;
         _moduleVersions = moduleVersions;
     }
 
     [McpServerTool(Name = "session_status", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("Shows whether the PowerShell modules were checked, whether Microsoft Teams and Microsoft Graph are connected, which tenant is connected, and the versions of the server and of the bundled Microsoft Teams and Microsoft Graph PowerShell modules. Start here.")]
+    [Description("Shows whether the PowerShell modules were checked, whether Microsoft Teams and Microsoft Graph are connected, which tenant is connected, whether this server can change a tenant (mode: readWrite) or only reads one (mode: readOnly), and the versions of the server and of the bundled Microsoft Teams and Microsoft Graph PowerShell modules. Start here.")]
     public string SessionStatus() => McpJson.Run(() =>
     {
         // The status values stay at the top level; the versions are added beside them.
         var status = System.Text.Json.JsonSerializer.SerializeToNode(_connection.GetStatus(), McpJson.Options)!.AsObject();
+        status["mode"] = _mode.Name;
+        status["role"] = _mode.ReadOnly
+            ? "This server only reads the tenant it is connected to. It has no tool that changes a tenant and refuses every script that could. Use the PhoneDesk server that is not read-only for changes."
+            : "This server reads the tenant it is connected to and changes it, each change in two calls (plan, then apply).";
         var identity = _connection.Identity;
         status["identity"] = System.Text.Json.JsonSerializer.SerializeToNode(new
         {

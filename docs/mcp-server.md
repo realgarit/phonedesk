@@ -704,8 +704,8 @@ Set up the PhoneDesk MCP server on this computer and connect yourself to it.
    - Microsoft Store: the command phonedesk-mcp.exe
    - macOS: /Applications/PhoneDesk.app/Contents/MacOS/phonedesk-mcp
    - Linux: phonedesk-mcp in the folder where PhoneDesk was unpacked
-2. If there is no server, or the installed PhoneDesk is older than 3.35, tell me, and ask me
-   before you download anything. Then get the latest release from
+2. If there is no server, or the installed PhoneDesk is older than 3.35 (3.44 for a migration
+   between two tenants), tell me, and ask me before you download anything. Then get the latest release from
    https://github.com/realgarit/phonedesk/releases/latest :
    - Windows: phonedesk-win-x64-setup.exe (start it and let me click through the installer)
    - macOS: brew tap realgarit/tap, brew trust realgarit/tap, then brew install --cask phonedesk
@@ -716,10 +716,15 @@ Set up the PhoneDesk MCP server on this computer and connect yourself to it.
 3. Register the server in your own MCP configuration under the name "phonedesk", as a local
    stdio server whose command is the full path from step 1 or 2, with no arguments.
    Do not set PHONEDESK_MCP_SKIP_BACKUP or PHONEDESK_MCP_ALLOW_DELETE_EXISTING.
-4. Tell me the path you registered, and tell me to start a new session: a running session
+4. Ask me whether I want to move a phone system from one tenant to another. If yes, register a
+   second server under the name "phonedesk-source" with the same command and the environment
+   variable PHONEDESK_MCP_READ_ONLY=1. It is for the tenant the phone system comes from and
+   can only read it; "phonedesk" is for the target tenant. Each server keeps its own sign-in.
+5. Tell me the paths you registered, and tell me to start a new session: a running session
    does not load a server that was added later.
-5. In the new session, call session_status and check_modules and report the result. Do not
-   call connect_teams or connect_graph, and do not change anything in a tenant, until I ask.
+6. In the new session, call session_status and check_modules on each server and report the
+   result, with the version and, for phonedesk-source, the read-only mode. Do not call
+   connect_teams or connect_graph, and do not change anything in a tenant, until I ask.
 ```
 
 After the new session has started, continue with [First session](#first-session).
@@ -781,6 +786,9 @@ Ask the AI client in plain words, for example:
 - "Connect to my tenant and tell me what is wrong with the phone system."
 - "Show the call flow of the auto attendant for the main number."
 - "Set up a call queue and an auto attendant for the reception of Contoso. Show me the plan first."
+- "Export the phone system of the source tenant with phonedesk-source, then compare the package
+  with the target tenant on phonedesk, with the name prefix 'NEW ' and the domain map
+  contoso.com=fabrikam.com. Show me the comparison and every step before anything is created."
 
 The client then calls `session_status`, `check_modules`, `connect_teams` and `connect_graph`.
 Two browser windows open, one after the other. Sign in to both with the same organization.

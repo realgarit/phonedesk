@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.44.1](https://github.com/realgarit/phonedesk/compare/v3.44.0...v3.44.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* count the users of a call queue before Teams lists them as agents ([950e514](https://github.com/realgarit/phonedesk/commit/950e514f577103ba5f1aef11272fa7f10d74d099))
+* faults found in a live tenant-to-tenant migration ([ba3618e](https://github.com/realgarit/phonedesk/commit/ba3618e88dcbb11751a763a2b091c272e2be37e5))
+* faults found in a live tenant-to-tenant migration ([517e112](https://github.com/realgarit/phonedesk/commit/517e11240669231ef39222e460c2f8eefc9f1346))
+* findings of the fourth review of the migration field fixes ([45f7ad6](https://github.com/realgarit/phonedesk/commit/45f7ad65a940bb2851c36012d21c09bea5ebdceb))
+* findings of the second review of the migration field fixes ([94693d1](https://github.com/realgarit/phonedesk/commit/94693d165ab075010c00aa0104a9eff5c4e4d6ab))
+* findings of the third review of the migration field fixes ([dd11b26](https://github.com/realgarit/phonedesk/commit/dd11b2621a6ff6b7c463e8e51ecc96422185b176))
+* pass the PR number to the Semgrep comment step through the environment ([6e54d4c](https://github.com/realgarit/phonedesk/commit/6e54d4c63bf7c491120f9edd53f21fd991c491e8))
+
 ## [3.44.0](https://github.com/realgarit/phonedesk/compare/v3.43.2...v3.44.0) (2026-12-04)
 
 

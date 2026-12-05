@@ -651,6 +651,8 @@ namespace PhoneDesk.ViewModels
                 MigrationImport.CreatedAfterError => UiTextKey.MigrationPointCreatedAfterError,
                 MigrationImport.OtherApplication => UiTextKey.MigrationPointOtherApplication,
                 MigrationImport.NameTaken => UiTextKey.MigrationPointNameTaken,
+                MigrationImport.NameTakenAfterError => UiTextKey.MigrationPointNameTakenAfterError,
+                MigrationImport.AccountUnused => UiTextKey.MigrationPointAccountUnused,
                 MigrationImport.AccountTaken => UiTextKey.MigrationPointAccountTaken,
                 MigrationImport.AccountInUse => UiTextKey.MigrationPointAccountInUse,
                 MigrationImport.DomainMissing => UiTextKey.MigrationPointDomainMissing,

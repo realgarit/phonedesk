@@ -1618,6 +1618,8 @@
   "MigrationImportNoOutput": "The script returned no output.",
   "MigrationJournalFailedStatus": "The objects were created, but the import journal could not be written: {error} The next check shows them as taken.",
   "MigrationPointNameTaken": "The name is taken in the target tenant. Use a name prefix.",
+  "MigrationPointNameTakenAfterError": "An earlier run of this import reported an error while it created this object. An object of this name is in the target tenant, but the import cannot tell it is the one it made. Check it in Teams: delete it if the import made it and check again, or use a name prefix.",
+  "MigrationPointAccountUnused": "The resource account serves no auto attendant or call queue of the package. It is created, and gets a license when the source account had one. Delete it afterwards if it is not needed.",
   "MigrationPointAccountTaken": "The sign-in name {detail} is taken in the target tenant.",
   "MigrationPointDomainMissing": "The domain {detail} is not a domain of the target tenant. Give a domain map.",
   "MigrationPointGroupAmbiguous": "The target tenant has {detail} groups of this name.",

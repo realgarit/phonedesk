@@ -95,14 +95,7 @@ public sealed class TenantSnapshotCollector
         }
 
         var output = result.Value ?? string.Empty;
-        var diagnostic = output
-            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Trim())
-            .FirstOrDefault(line =>
-                line.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase) ||
-                line.StartsWith("TOPERR:", StringComparison.OrdinalIgnoreCase) ||
-                (line.StartsWith("WARNING:", StringComparison.OrdinalIgnoreCase) &&
-                 !IsInformationalWarning(line)));
+        var diagnostic = Diagnostic(output);
         if (diagnostic is not null)
         {
             throw new InvalidDataException($"The live tenant snapshot is incomplete: {diagnostic}");
@@ -110,4 +103,24 @@ public sealed class TenantSnapshotCollector
 
         return output;
     }
+
+    /// <summary>
+    /// Why the output of the topology query is not a complete read (an error or warning line, or no
+    /// completion marker), or null when it is. A read that must prove a name absent uses this.
+    /// </summary>
+    public static string? IncompleteTopology(string? output)
+        => Diagnostic(output ?? string.Empty)
+           ?? (output?.Contains(TopologyCompletionMarker, StringComparison.Ordinal) == true
+               ? null
+               : "the query did not emit its completion marker");
+
+    private static string? Diagnostic(string output)
+        => output
+            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim())
+            .FirstOrDefault(line =>
+                line.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("TOPERR:", StringComparison.OrdinalIgnoreCase) ||
+                (line.StartsWith("WARNING:", StringComparison.OrdinalIgnoreCase) &&
+                 !IsInformationalWarning(line)));
 }

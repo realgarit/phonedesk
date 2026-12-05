@@ -226,6 +226,25 @@ internal sealed class CreatedObjectGuard
         }
     }
 
+    /// <summary>
+    /// Records an object the migration import took up after an error: an earlier run's create of the
+    /// name failed, the comparison that planned that create found the name free, and the object found
+    /// afterwards has the settings of the package (point <c>createdAfterError</c>). No
+    /// backup can prove it new, because the backup before this run already shows it. An entry the
+    /// ledger has for the name already is kept.
+    /// </summary>
+    public void ClaimAdopted(TenantObjectType type, string name, string operation, string objectId)
+    {
+        if (type == TenantObjectType.M365Group || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(objectId) ||
+            _ledger.Contains(_tenant.TenantId, type, name))
+        {
+            return;
+        }
+
+        _ledger.Record(_tenant.TenantId, type, name, operation, name);
+        _ledger.SetObjectId(_tenant.TenantId, type, name, objectId);
+    }
+
     public void Forget(TenantObjectType type, string key) => _ledger.Remove(_tenant.TenantId, type, key);
 
     /// <summary>Throws when a delete tool must not remove the object.</summary>
@@ -292,6 +311,42 @@ internal sealed class CreatedObjectGuard
             return true;
         }
     }
+
+    /// <summary>
+    /// The scoped backup of a change that creates one object: whether the tenant holds an object of the
+    /// name right before the change. A create touches no object that exists, so this is its whole
+    /// "before"; the names are handed to the caller as the proof that the object is new when no full
+    /// backup proves it (it failed, or it is switched off).
+    /// </summary>
+    public Func<CancellationToken, Task<ScopedBackupInfo>> BeforeCreate(TenantObjectType type, string name, Action<IReadOnlyCollection<string>> namesBefore)
+        => async token =>
+        {
+            // The read must be complete: a partial one would call an object of another person new.
+            var topology = await _tenant.GetCompleteTopologyAsync(token);
+            var existed = type switch
+            {
+                TenantObjectType.M365Group => topology.Groups.Any(item => SameName(item.DisplayName, name)),
+                TenantObjectType.CallQueue => topology.CallQueues.Any(item => SameName(item.Name, name)),
+                TenantObjectType.AutoAttendant => topology.AutoAttendants.Any(item => SameName(item.Name, name)),
+                TenantObjectType.ResourceAccount => topology.ResourceAccounts.Any(item => SameName(item.UserPrincipalName, name)),
+                _ => throw new InvalidOperationException($"No create check for {type}.")
+            };
+            var folder = _environment.BackupDirectory(_tenant.TenantId);
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "phonedesk-create-check-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture) + ".json");
+            await File.WriteAllTextAsync(file, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                kind = "phonedesk.createCheck",
+                schemaVersion = 1,
+                tenantId = _tenant.TenantId,
+                type = type.ToString(),
+                name,
+                existedBefore = existed,
+                note = "A create touches no object that exists: the tenant was read for an object of this name right before the change."
+            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), token);
+            namesBefore(existed ? new[] { name } : Array.Empty<string>());
+            return new ScopedBackupInfo(file, 0, 0, 0, 0);
+        };
 
     /// <summary>True when the live tenant still has the object. Reads the tenant again.</summary>
     public async Task<bool> ExistsAsync(TenantObjectType type, string key, CancellationToken cancellationToken)

@@ -685,13 +685,43 @@ public sealed class McpToolTests
     }
 
     [Fact]
-    public async Task Create_WithoutABackupClaimsNothing()
+    public async Task Create_WithoutTheFullBackup_RecordsWhatItsOwnReadProvesNew()
+    {
+        // With the backup switched off the server recorded nothing, so the delete tools refused what it made.
+        using var host = new McpTestHost(skipBackup: true).Connected().Configured();
+
+        var result = await PlanAndApplyAsync(planId => host.Tool<ProvisioningTools>().CreateCallQueue(planId: planId, cancellationToken: Cancellation));
+
+        var file = result.GetProperty("backupFile").GetString()!;
+        Assert.Contains("phonedesk-create-check-", file, StringComparison.Ordinal);
+        Assert.Contains("\"existedBefore\": false", await File.ReadAllTextAsync(file, Cancellation), StringComparison.Ordinal);
+        Assert.True(host.Get<CreatedObjectLedger>().Contains(McpTestHost.TenantId, TenantObjectType.CallQueue, "cq-contoso-reception"));
+    }
+
+    [Fact]
+    public async Task Create_WithoutTheFullBackup_RecordsNothing_WhenTheNameWasTakenBefore()
     {
         using var host = new McpTestHost(skipBackup: true).Connected().Configured();
+        host.PowerShell.Respond(
+            host.Get<IPowerShellCommandService>().GetRetrieveTenantTopologyCommand(),
+            "TOPCQ: cq-contoso-reception|cq-old|Attendant|30|||\n" + McpTestHost.TopologyOutput);
 
         await PlanAndApplyAsync(planId => host.Tool<ProvisioningTools>().CreateCallQueue(planId: planId, cancellationToken: Cancellation));
 
         Assert.Empty(host.Get<CreatedObjectLedger>().List(McpTestHost.TenantId));
+    }
+
+    [Fact]
+    public async Task Create_RunsOnItsOwnRead_WhenTheFullBackupFails()
+    {
+        using var host = new McpTestHost(skipBackup: false).Connected().Configured();
+        host.PowerShell.Respond(host.Get<IDocumentationScriptBuilder>().GetExportCallQueuesCommand(), "WARNING: partial read");
+
+        var result = await PlanAndApplyAsync(planId => host.Tool<ProvisioningTools>().CreateCallQueue(planId: planId, cancellationToken: Cancellation));
+
+        Assert.StartsWith("failed:", result.GetProperty("fullBackup").GetString());
+        Assert.Contains("phonedesk-create-check-", result.GetProperty("backupFile").GetString(), StringComparison.Ordinal);
+        Assert.True(host.Get<CreatedObjectLedger>().Contains(McpTestHost.TenantId, TenantObjectType.CallQueue, "cq-contoso-reception"));
     }
 
     [Fact]

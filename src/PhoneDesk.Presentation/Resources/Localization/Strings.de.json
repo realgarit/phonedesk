@@ -1618,6 +1618,8 @@
   "MigrationImportNoOutput": "Das Skript hat keine Ausgabe geliefert.",
   "MigrationJournalFailedStatus": "Die Objekte wurden erstellt, aber das Importjournal konnte nicht geschrieben werden: {error} Die nächste Prüfung zeigt sie als belegt.",
   "MigrationPointNameTaken": "Der Name ist im Zielmandanten belegt. Verwenden Sie ein Namenspräfix.",
+  "MigrationPointNameTakenAfterError": "Ein früherer Lauf dieses Imports meldete beim Erstellen dieses Objekts einen Fehler. Ein Objekt mit diesem Namen ist im Zielmandanten, aber der Import kann nicht feststellen, dass er es erstellt hat. Prüfen Sie es in Teams: Löschen Sie es, wenn der Import es erstellt hat, und prüfen Sie erneut, oder verwenden Sie ein Namenspräfix.",
+  "MigrationPointAccountUnused": "Das Ressourcenkonto bedient keine automatische Telefonzentrale und keine Anrufwarteschlange des Pakets. Es wird erstellt und erhält eine Lizenz, wenn das Quellkonto eine hatte. Löschen Sie es danach, wenn es nicht nötig ist.",
   "MigrationPointAccountTaken": "Der Anmeldename {detail} ist im Zielmandanten belegt.",
   "MigrationPointDomainMissing": "Die Domäne {detail} ist keine Domäne des Zielmandanten. Geben Sie eine Domänenzuordnung an.",
   "MigrationPointGroupAmbiguous": "Der Zielmandant hat {detail} Gruppen mit diesem Namen.",

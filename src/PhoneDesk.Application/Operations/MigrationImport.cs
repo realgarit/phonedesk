@@ -108,6 +108,13 @@ public sealed class MigrationTargetNamed
 
     /// <summary>For a group of this name that exists once: the IDs of its members.</summary>
     public List<string> Members { get; init; } = new();
+
+    /// <summary>
+    /// For an auto attendant, call queue or schedule found by name: a few of its settings, one text for
+    /// each ID in the same order (<see cref="MigrationImport.Facts(MigrationAutoAttendant)"/>). They tell
+    /// an object an earlier run made from another object of the same name.
+    /// </summary>
+    public List<string> Facts { get; init; } = new();
 }
 
 public enum MigrationImportAction
@@ -153,12 +160,26 @@ public sealed class MigrationImportPlan
     public string TargetState { get; init; } = string.Empty;
 
     /// <summary>
+    /// What the comparison read of the target, as JSON: the accounts with their usage locations and
+    /// licenses, the groups with their members, the links and the names of the objects. The import
+    /// creates objects and adds to these, so this is its backup when the full tenant backup fails.
+    /// </summary>
+    public string TargetRead { get; init; } = string.Empty;
+
+    /// <summary>
     /// By kind (<see cref="MigrationImport.AttendantKind"/> and the others), the names, or for a
     /// resource account the sign-in names, the target held for the objects of the package when it
     /// was read. An object the run created under a name not in this list is new: the proof the MCP
     /// server needs to record it when the full backup was not taken.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> TargetNames { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+
+    /// <summary>
+    /// The objects an earlier run of this import made while it reported an error, which the comparison
+    /// found afterwards and uses (<see cref="MigrationImport.CreatedAfterError"/>). A run writes them to
+    /// the journal under their own key.
+    /// </summary>
+    public IReadOnlyList<MigrationImportCreated> Adopted { get; init; } = Array.Empty<MigrationImportCreated>();
 
     internal JsonObject Steps { get; init; } = new();
 
@@ -288,6 +309,14 @@ public static class MigrationImport
     public const string GroupNotCreatable = "groupNotCreatable";
     /// <summary>A schedule has a type this version does not create.</summary>
     public const string ScheduleType = "scheduleType";
+    /// <summary>
+    /// An earlier run reported an error while it created the object, and an object of the name is in the
+    /// target now, but it cannot be told to be that one: its settings differ, or another failed create
+    /// of the import used the name.
+    /// </summary>
+    public const string NameTakenAfterError = "nameTakenAfterError";
+    /// <summary>A resource account that serves no auto attendant or call queue of the package is created.</summary>
+    public const string AccountUnused = "accountUnused";
 
     private const int Retries = 8;
     private const int RetryDelaySeconds = 15;
@@ -491,7 +520,7 @@ public static class MigrationImport
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(outcome);
-        if (outcome.Created.Count == 0 && outcome.Done.Count == 0 && outcome.Unsure.Count == 0)
+        if (outcome.Created.Count == 0 && outcome.Done.Count == 0 && outcome.Unsure.Count == 0 && plan.Adopted.Count == 0)
         {
             return;
         }
@@ -502,7 +531,9 @@ public static class MigrationImport
             journal.Unsure[key] = name;
         }
 
-        foreach (var item in outcome.Created.Concat(outcome.Done))
+        // An object the comparison took up after a late error is the import's own from now on: the next
+        // comparison finds it by its ID, also once its follow-up steps hold the same ID.
+        foreach (var item in plan.Adopted.Concat(outcome.Created).Concat(outcome.Done))
         {
             journal.Unsure.Remove(item.Key);
             journal.Entries[item.Key] = new MigrationImportJournalEntry(item.Id, item.Name);
@@ -529,6 +560,8 @@ public static class MigrationImport
         AccountLeftOut => $"The resource account is no auto attendant's or call queue's own account and is left out. {Sentence(LeftOutReason(point))} Create it by hand if it is needed.",
         OtherApplication => $"It belongs to the application {point.Detail}, which is not part of the phone system.",
         NameTaken => "The name is taken in the target tenant. Use a name prefix.",
+        NameTakenAfterError => "An earlier run of this import reported an error while it created this object. An object of this name is in the target tenant, but the import cannot tell it is the one it made. Check it in Teams: delete it if the import made it and check again, or use a name prefix.",
+        AccountUnused => "The resource account serves no auto attendant or call queue of the package. It is created, and gets a license when the source account had one. Delete it afterwards if it is not needed.",
         AccountTaken => $"The sign-in name {point.Detail} is taken in the target tenant.",
         AccountInUse => $"The resource account serves the object {point.Detail} in the target tenant. Remove that link, or map the sign-in name to another domain.",
         DomainMissing => $"The domain {point.Detail} is not a domain of the target tenant. Give a domain map.",
@@ -537,6 +570,15 @@ public static class MigrationImport
         ScheduleType => $"The schedule type {point.Detail} is not created by this version.",
         _ => $"{point.Code} {point.Detail}".Trim()
     };
+
+    /// <summary>The settings of an auto attendant that tell it from another of the same name.</summary>
+    public static string Facts(MigrationAutoAttendant attendant) => attendant.LanguageId + "|" + attendant.TimeZoneId;
+
+    /// <summary>The settings of a call queue that tell it from another of the same name.</summary>
+    public static string Facts(MigrationCallQueue queue) => queue.LanguageId + "|" + queue.RoutingMethod;
+
+    /// <summary>The setting of a schedule that tells it from another of the same name.</summary>
+    public static string Facts(MigrationSchedule schedule) => schedule.Type;
 
     /// <summary>The reason of an <see cref="AccountLeftOut"/> point as a point of its own, for its sentence.</summary>
     public static MigrationImportPoint LeftOutReason(MigrationImportPoint point)
@@ -619,6 +661,7 @@ public static class MigrationImport
         private readonly MigrationImportJournal _journal;
         private readonly List<MigrationImportItem> _items = new();
         private readonly List<MigrationImportPoint> _points = new();
+        private readonly List<MigrationImportCreated> _adopted = new();
         private readonly JsonObject _existing = new();
         private readonly JsonArray _steps = new();
         private readonly JsonArray _later = new();
@@ -684,6 +727,7 @@ public static class MigrationImport
                 .Where(step => step!["kind"]?.GetValue<string>() != AudioKind || step["existingId"] is null)
                 .Select(step => new MigrationImportStep(step!["key"]!.GetValue<string>(), step["kind"]!.GetValue<string>(), step["name"]?.GetValue<string>() ?? string.Empty))
                 .ToList();
+            var targetRead = State();
             return new MigrationImportPlan
             {
                 TargetTenantId = _target.TenantId,
@@ -697,7 +741,8 @@ public static class MigrationImport
                 PackagePoints = MigrationPackage.FindOpenPoints(_document)
                     .Where(point => point.Code is not (MigrationPackage.UserNotFound or MigrationPackage.GroupNotFound))
                     .ToList(),
-                TargetState = State(),
+                TargetState = targetRead + "|" + JsonSerializer.Serialize(_journal.Entries),
+                TargetRead = targetRead,
                 TargetNames = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
                 {
                     // The read answers every name it was asked for; a name without IDs does not exist.
@@ -709,6 +754,7 @@ public static class MigrationImport
                         .Concat(_target.Users.Where(user => user.Found).Select(user => user.Upn))
                         .ToList()
                 },
+                Adopted = _adopted,
                 Steps = steps,
                 Pending = pending
             };
@@ -747,7 +793,7 @@ public static class MigrationImport
                 Queues = _target.Queues,
                 Schedules = _target.Schedules
             };
-            return JsonSerializer.Serialize(state, ReadOptions) + "|" + JsonSerializer.Serialize(_journal.Entries);
+            return JsonSerializer.Serialize(state, ReadOptions);
         }
 
         // ---- users and groups ----
@@ -975,6 +1021,11 @@ public static class MigrationImport
                     }
                 }
 
+                if (existing is null && !served.Contains(account.Id) && !callerIds.Contains(account.Id))
+                {
+                    _points.Add(new MigrationImportPoint(AccountUnused, MigrationPackage.ResourceAccountType, upn, string.Empty, false));
+                }
+
                 // An account this import did not create keeps the usage location it has.
                 var usageLocation = string.IsNullOrWhiteSpace(account.UsageLocation) ||
                                     (user is not null && string.Equals(user.UsageLocation, account.UsageLocation, StringComparison.OrdinalIgnoreCase)) ||
@@ -1085,7 +1136,7 @@ public static class MigrationImport
             {
                 var key = ScheduleKind + ":" + schedule.Id;
                 var name = _options.Name(schedule.Name);
-                if (!TakeName(key, ScheduleKind, schedule.Name, name, _target.Schedules))
+                if (!TakeName(key, ScheduleKind, schedule.Name, name, _target.Schedules, Facts(schedule)))
                 {
                     if (_existing.ContainsKey(key))
                     {
@@ -1141,7 +1192,7 @@ public static class MigrationImport
         {
             var key = QueueKind + ":" + queue.Id;
             var name = _options.Name(queue.Name);
-            var create = TakeName(key, QueueKind, queue.Name, name, _target.Queues);
+            var create = TakeName(key, QueueKind, queue.Name, name, _target.Queues, Facts(queue));
             if (!create && !_existing.ContainsKey(key))
             {
                 return;
@@ -1212,8 +1263,11 @@ public static class MigrationImport
                 _later.Add(new JsonObject { ["key"] = update, ["kind"] = "update", ["name"] = name, ["create"] = New("Set-CsCallQueue", later) });
             }
 
-            // Planned until it ran, so a caller ID that becomes possible in a later run is still set.
-            var callerIdKey = CallerIdKind + ":" + key;
+            // Planned until it ran, so a caller ID that becomes possible in a later run is still set. A run
+            // that could set only some of the queue's caller-ID accounts has its own key: the next run that
+            // can set more of them runs the step again.
+            var included = callerId["OboResourceAccountIds"] is JsonArray set ? set.Count : 0;
+            var callerIdKey = CallerIdKind + ":" + key + (included < queue.OboResourceAccountIds.Count ? "/" + included : string.Empty);
             if (callerId.Count > 1 && (create || !Created(callerIdKey, _existing[key]!.GetValue<string>())))
             {
                 _later.Add(new JsonObject { ["key"] = callerIdKey, ["kind"] = CallerIdKind, ["name"] = name, ["create"] = New("Set-CsCallQueue", callerId) });
@@ -1419,7 +1473,7 @@ public static class MigrationImport
         {
             var key = AttendantKind + ":" + attendant.Id;
             var name = _options.Name(attendant.Name);
-            if (!TakeName(key, AttendantKind, attendant.Name, name, _target.Attendants))
+            if (!TakeName(key, AttendantKind, attendant.Name, name, _target.Attendants, Facts(attendant)))
             {
                 PlanAttendantSettings(attendant, key, name, create: false);
                 return;
@@ -1760,7 +1814,7 @@ public static class MigrationImport
             return Named(list, name);
         }
 
-        private bool TakeName(string key, string kind, string sourceName, string name, List<MigrationTargetNamed> taken)
+        private bool TakeName(string key, string kind, string sourceName, string name, List<MigrationTargetNamed> taken, string facts)
         {
             var ids = IdsFor(key, kind, taken, name);
             // Two objects of the package can have one name (every auto attendant PhoneDesk made has an
@@ -1783,21 +1837,45 @@ public static class MigrationImport
             }
 
             // A create of an earlier run failed and its object was not found then. Teams can show a new
-            // object later: the only object of the name, which no other step of this import holds, is that
-            // one, when no other failed create used the name.
-            if (ids.Count == 1 &&
-                _journal.Unsure.TryGetValue(key, out var unsureName) && string.Equals(unsureName, name, StringComparison.OrdinalIgnoreCase) &&
-                !_journal.Unsure.Any(other => other.Key != key && KindOf(other.Key) == kind && string.Equals(other.Value, name, StringComparison.OrdinalIgnoreCase)) &&
-                !_journal.Entries.Values.Any(other => string.Equals(other.Id, ids[0], StringComparison.OrdinalIgnoreCase)))
+            // object later: the only object of the name is that one when no other object of the import
+            // (of the same kind: a follow-up step holds the ID of its object) has its ID, no other failed
+            // create used the name, and its settings are the package's. An object a person made by hand
+            // under the name has other settings in most cases.
+            if (_journal.Unsure.TryGetValue(key, out var unsureName) && string.Equals(unsureName, name, StringComparison.OrdinalIgnoreCase))
             {
-                _existing[key] = ids[0];
-                _items.Add(new MigrationImportItem(key, kind, sourceName, name, MigrationImportAction.Reuse, ids[0]));
-                _points.Add(new MigrationImportPoint(CreatedAfterError, ObjectTypeOf(kind), name, string.Empty, false));
+                if (ids.Count == 1 &&
+                    !_journal.Unsure.Any(other => other.Key != key && KindOf(other.Key) == kind && string.Equals(other.Value, name, StringComparison.OrdinalIgnoreCase)) &&
+                    !_journal.Entries.Any(other => KindOf(other.Key) == kind && string.Equals(other.Value.Id, ids[0], StringComparison.OrdinalIgnoreCase)) &&
+                    string.Equals(FactsOf(taken, name, ids[0]), facts, StringComparison.OrdinalIgnoreCase))
+                {
+                    _existing[key] = ids[0];
+                    _adopted.Add(new MigrationImportCreated(key, kind, ids[0], name));
+                    _items.Add(new MigrationImportItem(key, kind, sourceName, name, MigrationImportAction.Reuse, ids[0]));
+                    _points.Add(new MigrationImportPoint(CreatedAfterError, ObjectTypeOf(kind), name, string.Empty, false));
+                    return false;
+                }
+
+                Block(key, kind, sourceName, name, NameTakenAfterError, string.Empty);
                 return false;
             }
 
             Block(key, kind, sourceName, name, NameTaken, string.Empty);
             return false;
+        }
+
+        /// <summary>The settings the target read for the object of this name and ID; null when it read none.</summary>
+        private static string? FactsOf(List<MigrationTargetNamed> list, string name, string id)
+        {
+            foreach (var item in list.Where(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                var index = item.Ids.FindIndex(found => string.Equals(found, id, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0 && index < item.Facts.Count)
+                {
+                    return item.Facts[index];
+                }
+            }
+
+            return null;
         }
 
         private static List<string> Named(List<MigrationTargetNamed> list, string name)
@@ -2014,8 +2092,10 @@ public static class MigrationImport
 
             $pdAttendants = @()
             foreach ($pdName in @(@($pdRequest.attendants) | Where-Object { $_ })) {
-                $pdIds = @(@(Get-CsAutoAttendant -NameFilter ([string]$pdName) -ErrorAction Stop) | Where-Object { $_ -and $_.Name -eq [string]$pdName } | ForEach-Object { [string]$_.Identity })
-                $pdAttendants += @([ordered]@{ name = [string]$pdName; ids = @($pdIds) })
+                $pdFound = @(@(Get-CsAutoAttendant -NameFilter ([string]$pdName) -ErrorAction Stop) | Where-Object { $_ -and $_.Name -eq [string]$pdName })
+                $pdIds = @($pdFound | ForEach-Object { [string]$_.Identity })
+                $pdFacts = @($pdFound | ForEach-Object { "$($_.LanguageId)|$($_.TimeZoneId)" })
+                $pdAttendants += @([ordered]@{ name = [string]$pdName; ids = @($pdIds); facts = @($pdFacts) })
             }
             $pdJournalAttendants = @(@($pdJournal.attendants) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
             if ($pdJournalAttendants.Count -gt 0) {
@@ -2037,8 +2117,10 @@ public static class MigrationImport
 
             $pdQueues = @()
             foreach ($pdName in @(@($pdRequest.queues) | Where-Object { $_ })) {
-                $pdIds = @(@(Get-CsCallQueue -NameFilter ([string]$pdName) -First 100 -ErrorAction Stop) | Where-Object { $_ -and $_.Name -eq [string]$pdName } | ForEach-Object { [string]$_.Identity })
-                $pdQueues += @([ordered]@{ name = [string]$pdName; ids = @($pdIds) })
+                $pdFound = @(@(Get-CsCallQueue -NameFilter ([string]$pdName) -First 100 -ErrorAction Stop) | Where-Object { $_ -and $_.Name -eq [string]$pdName })
+                $pdIds = @($pdFound | ForEach-Object { [string]$_.Identity })
+                $pdFacts = @($pdFound | ForEach-Object { "$($_.LanguageId)|$($_.RoutingMethod)" })
+                $pdQueues += @([ordered]@{ name = [string]$pdName; ids = @($pdIds); facts = @($pdFacts) })
             }
             $pdJournalQueues = @(@($pdJournal.queues) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
             if ($pdJournalQueues.Count -gt 0) {
@@ -2063,8 +2145,10 @@ public static class MigrationImport
             $pdJournalSchedules = @(@($pdJournal.schedules) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
             if (@($pdRequest.schedules).Count -gt 0 -or $pdJournalSchedules.Count -gt 0) { $pdAllSchedules = @(Get-CsOnlineSchedule -ErrorAction Stop | Where-Object { $_ }) }
             foreach ($pdName in @(@($pdRequest.schedules) | Where-Object { $_ })) {
-                $pdIds = @($pdAllSchedules | Where-Object { $_.Name -eq [string]$pdName } | ForEach-Object { [string]$_.Id })
-                $pdSchedules += @([ordered]@{ name = [string]$pdName; ids = @($pdIds) })
+                $pdFound = @($pdAllSchedules | Where-Object { $_.Name -eq [string]$pdName })
+                $pdIds = @($pdFound | ForEach-Object { [string]$_.Id })
+                $pdFacts = @($pdFound | ForEach-Object { [string]$_.Type })
+                $pdSchedules += @([ordered]@{ name = [string]$pdName; ids = @($pdIds); facts = @($pdFacts) })
             }
             foreach ($pdFound in @($pdAllSchedules | Where-Object { $pdJournalSchedules -contains ([string]$_.Id).ToLowerInvariant() })) {
                 $pdSchedules += @([ordered]@{ name = [string]$pdFound.Name; ids = @([string]$pdFound.Id) })
@@ -2307,8 +2391,10 @@ public static class MigrationImport
                         Write-Host "PDIMPORT_DONE: $pdKey|$(& $pdEval $pdStep.create.params.Identity)|$($pdStep.name)"
                     }
                     'callerId' {
-                        # A caller-ID account made by this run can take some seconds to be found.
-                        & $pdRetry { & $pdEval $pdStep.create | Out-Null }
+                        # A caller-ID account made by this run can take some seconds to be found. Whether Teams
+                        # takes an account without a phone number is not known: the import copies no numbers.
+                        try { & $pdRetry { & $pdEval $pdStep.create | Out-Null } }
+                        catch { throw "$(("$_" -replace '[\r\n]+', ' ')) When a caller-ID account has no phone number yet, Teams may not take it: assign it a number, then run the import again." }
                         Write-Host "PDIMPORT_DONE: $pdKey|$(& $pdEval $pdStep.create.params.Identity)|$($pdStep.name)"
                     }
                     default {

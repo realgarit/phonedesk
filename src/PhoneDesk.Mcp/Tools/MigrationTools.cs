@@ -132,6 +132,14 @@ internal sealed class MigrationTools
                             plan.TargetNames.GetValueOrDefault(created.Kind), created.Id);
                     }
                 }
+
+                foreach (var adopted in plan.Adopted)
+                {
+                    if (LedgerType(adopted, document) is { } type)
+                    {
+                        _guard.ClaimAdopted(type, adopted.Name, "MigrationImport", adopted.Id);
+                    }
+                }
             }
 
             var request = new ChangeRequest(
@@ -143,6 +151,9 @@ internal sealed class MigrationTools
                 $"({plan.Count(MigrationImportAction.Reuse)} are used).")
             {
                 ApprovedState = plan.TargetState,
+                // The import creates objects and adds to accounts and groups. When the full backup fails,
+                // what the comparison read of them is the backup, so no server restart is needed.
+                ScopedBackupAsync = _ => Task.FromResult(WriteTargetRead(plan)),
                 // Only a plan the gate accepted starts a run: a refused plan leaves the last run in session_status.
                 BeforeRun = () =>
                 {
@@ -201,6 +212,31 @@ internal sealed class MigrationTools
                             : "Fix the cause of the failed steps, then call import_migration_package again: what was created is used again and not created twice."
             };
         });
+
+    /// <summary>The file name of the backup the import writes when the full tenant backup fails.</summary>
+    internal const string TargetReadPrefix = "phonedesk-migration-target-";
+
+    /// <summary>Writes what the comparison read of the target to the backup folder of the tenant.</summary>
+    private ScopedBackupInfo WriteTargetRead(MigrationImportPlan plan)
+    {
+        var folder = _environment.BackupDirectory(plan.TargetTenantId);
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, TargetReadPrefix + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture) + ".json");
+        var target = System.Text.Json.Nodes.JsonNode.Parse(plan.TargetRead)
+                     ?? throw new InvalidDataException("The comparison has no record of the target.");
+        var document = new System.Text.Json.Nodes.JsonObject
+        {
+            ["kind"] = "phonedesk.migrationTargetRead",
+            ["schemaVersion"] = 1,
+            ["tenantId"] = plan.TargetTenantId,
+            ["packageFolder"] = plan.PackageFolder,
+            ["note"] = "The target as the migration import compared it, right before the run: accounts with usage locations and licenses, groups with members, links, and the auto attendants, call queues and schedules of the package's names.",
+            ["target"] = target
+        };
+        File.WriteAllText(file, document.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        int Used(string kind) => plan.Items.Count(item => item.Action == MigrationImportAction.Reuse && item.Kind == kind);
+        return new ScopedBackupInfo(file, Used(MigrationImport.AttendantKind), Used(MigrationImport.ScheduleKind), 0, 0);
+    }
 
     /// <summary>A full path, or the name of a package folder below the migration folder of this server.</summary>
     private string ResolveFolder(string packageFolder)

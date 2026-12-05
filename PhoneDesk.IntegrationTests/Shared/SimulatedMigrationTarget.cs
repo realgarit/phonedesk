@@ -227,10 +227,10 @@ public static class SimulatedMigrationTarget
                 if ($pdFound.Count -eq 0) { throw "The auto attendant $Identity does not exist." }
                 return $pdFound[0]
             }
-            @($pdVisible | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
+            @($pdVisible | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name; LanguageId = $_.LanguageId; TimeZoneId = $_.TimeZoneId } })
         }
         function global:Get-CsCallQueue { [CmdletBinding()] param([string]$Identity, [string]$NameFilter, [int]$First, [int]$Skip)
-            @($global:simQueues | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name } })
+            @($global:simQueues | Where-Object { "$($_.Name)".Contains($NameFilter) } | Select-Object -Skip $Skip | ForEach-Object { [pscustomobject]@{ Identity = $_.Identity; Name = $_.Name; LanguageId = $_.Settings['LanguageId']; RoutingMethod = $_.Settings['RoutingMethod'] } })
         }
         function global:Get-CsOnlineSchedule { [CmdletBinding()] param([string]$Id) @($global:simSchedules) }
 
@@ -298,7 +298,7 @@ public static class SimulatedMigrationTarget
                 if ($Complement) { $pdParts += 'complement' }
             }
             if ($FixedSchedule) { $pdParts += "fixed=$($DateTimeRanges -join ',')" }
-            $global:simSchedules += @([pscustomobject]@{ Id = $pdId; Name = $Name; Detail = ($pdParts -join '|') })
+            $global:simSchedules += @([pscustomobject]@{ Id = $pdId; Name = $Name; Type = $(if ($FixedSchedule) { 'Fixed' } else { 'WeeklyRecurrence' }); Detail = ($pdParts -join '|') })
             $global:simNames[$pdId] = $Name
             if ($Name -eq $global:simFailScheduleAfterCreate) { throw "Simulated failure after the schedule $Name was made." }
             [pscustomobject]@{ Id = $pdId; Name = $Name }
@@ -375,12 +375,12 @@ public static class SimulatedMigrationTarget
             if ($ExclusionScope) { $pdParts += 'exclude ' + (Get-SimPart $ExclusionScope) }
             if ($AuthorizedUsers) { $pdParts += 'authorized=' + (Get-SimName $AuthorizedUsers) }
             $pdHidden = $Name -in $global:simHiddenAttendants
-            $global:simAttendants += @([pscustomobject]@{ Identity = $pdId; Name = $Name; Detail = ($pdParts -join ' | '); UserNameExtension = 'None'; Hidden = $pdHidden })
+            $global:simAttendants += @([pscustomobject]@{ Identity = $pdId; Name = $Name; LanguageId = $LanguageId; TimeZoneId = $TimeZoneId; Detail = ($pdParts -join ' | '); UserNameExtension = 'None'; Hidden = $pdHidden })
             $global:simNames[$pdId] = $Name
             if ($pdHidden) { throw 'Simulated failure: the service is not available.' }
             if ($Name -eq $global:simTwinAttendant) {
                 $pdTwin = & $global:simNewId '7b'
-                $global:simAttendants += @([pscustomobject]@{ Identity = $pdTwin; Name = $Name; Detail = 'twin'; UserNameExtension = 'None' })
+                $global:simAttendants += @([pscustomobject]@{ Identity = $pdTwin; Name = $Name; LanguageId = $LanguageId; TimeZoneId = $TimeZoneId; Detail = 'twin'; UserNameExtension = 'None' })
                 $global:simNames[$pdTwin] = $Name
                 throw "Simulated failure after two auto attendants $Name were made."
             }

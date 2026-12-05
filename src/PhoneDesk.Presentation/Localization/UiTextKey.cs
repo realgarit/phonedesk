@@ -1622,6 +1622,8 @@ public enum UiTextKey
     MigrationImportNoOutput,
     MigrationJournalFailedStatus,
     MigrationPointNameTaken,
+    MigrationPointNameTakenAfterError,
+    MigrationPointAccountUnused,
     MigrationPointAccountTaken,
     MigrationPointDomainMissing,
     MigrationPointGroupAmbiguous,

@@ -141,6 +141,21 @@ internal sealed class ChangeGate
                 $" Fix the cause, or set {McpEnvironment.SkipBackupVariable}=1 to run changes without a backup.");
         }
 
+        if (backup is null && scopedBackup is null && request.ScopedBackupAsync is not null)
+        {
+            // The backup is switched off. The backup of what the change touches is still written when it
+            // can be: it is the proof that a created object is new. When it fails, the change runs as the
+            // operator chose.
+            try
+            {
+                scopedBackup = await request.ScopedBackupAsync(cancellationToken);
+            }
+            catch (Exception scoped) when (scoped is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                scopedBackup = null;
+            }
+        }
+
         request.BeforeRun?.Invoke();
         var outcome = await _runner.RunAsync(
             new TenantCommandRequest(request.Script, request.Operation)
@@ -196,7 +211,9 @@ internal sealed class ChangeGate
             backupNote = backup is not null
                 ? null
                 : scopedBackup is not null
-                    ? "The full tenant backup could not be taken. A backup of the objects this change touches was written instead; it does not hold the rest of the tenant."
+                    ? fullBackupError is not null
+                        ? "The full tenant backup could not be taken. A backup of the objects this change touches was written instead; it does not hold the rest of the tenant."
+                        : "The automatic backup is switched off. A backup of the objects this change touches was written; it does not hold the rest of the tenant."
                     : "The automatic backup is switched off."
         };
     }

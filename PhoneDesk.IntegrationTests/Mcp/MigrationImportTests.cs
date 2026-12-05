@@ -209,6 +209,7 @@ public sealed class MigrationImportTests : IDisposable
         Assert.Equal(
             new[]
             {
+                "accountUnused:spare@fabrikam.com:",
                 $"groupLeftOut:Main AA:{SimulatedMigrationSource.GoneGroup}",
                 "licenseMissing:racq-support@fabrikam.com:",
                 "memberLeftOut:Support Team:carla@fabrikam.com",
@@ -501,8 +502,111 @@ public sealed class MigrationImportTests : IDisposable
             first.Unsure.Keys.Order(StringComparer.Ordinal));
         await target.ExecuteCommandAsync("$global:simRevealLate = $true", Cancellation);
         var second = await CompareAsync(target, package);
-        Assert.Contains(second.Blockers, point => point.Code == MigrationImport.NameTaken && point.ObjectName == "Main AA");
+        Assert.Contains(second.Blockers, point => point.Code == MigrationImport.NameTakenAfterError && point.ObjectName == "Main AA");
         Assert.DoesNotContain(second.Points, point => point.Code == MigrationImport.CreatedAfterError);
+    }
+
+    [Fact]
+    public async Task Compare_KeepsAnAutoAttendantItTookAfterAFailedCreate_OnTheComparisonAfterThat()
+    {
+        // Night AA has a step of its own after the create (its name extension), and that step holds the
+        // auto attendant's ID too. The third comparison counted it as another object with that ID and
+        // blocked the import.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simHiddenAttendants = @('Night AA')", Cancellation);
+        var key = "attendant:" + SimulatedMigrationSource.NightAttendant;
+
+        var first = await ApplyAsync(target, await CompareAsync(target, package));
+        Assert.Equal("Night AA", first.Unsure[key]);
+        await target.ExecuteCommandAsync("$global:simRevealLate = $true", Cancellation);
+        var second = await CompareAsync(target, package);
+        Assert.Equal(key, Assert.Single(second.Adopted).Key);
+        var outcome = await ApplyAsync(target, second);
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+
+        var journal = MigrationImportJournal.Read(package, SimulatedMigrationTarget.TenantId);
+        Assert.Empty(journal.Unsure);
+        Assert.Equal(second.Adopted[0].Id, journal.Entries[key].Id);
+        var third = await CompareAsync(target, package);
+        Assert.Empty(third.Blockers);
+        Assert.Equal(MigrationImportAction.Reuse, Assert.Single(third.Items, item => item.Key == key).Action);
+        Assert.Empty(third.Pending);
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(target);
+    }
+
+    [Fact]
+    public async Task Compare_DoesNotTakeALateObject_WhoseSettingsAreNotThoseOfThePackage()
+    {
+        // An object of the name appeared after a failed create, but in another language: it may be one
+        // a person made, so the import does not take it as its own.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await target.ExecuteCommandAsync("$global:simHiddenAttendants = @('Main AA')", Cancellation);
+        await ApplyAsync(target, await CompareAsync(target, package));
+
+        await target.ExecuteCommandAsync(
+            "$global:simRevealLate = $true; $global:simAttendants | Where-Object { $_.Name -eq 'Main AA' } | ForEach-Object { $_.LanguageId = 'fr-FR' }",
+            Cancellation);
+        var second = await CompareAsync(target, package);
+
+        Assert.Contains(second.Blockers, point => point.Code == MigrationImport.NameTakenAfterError && point.ObjectName == "Main AA");
+        Assert.Empty(second.Adopted);
+    }
+
+    [Fact]
+    public async Task McpImport_RecordsAnAutoAttendantItTookAfterAFailedCreate_WithItsId()
+    {
+        // No backup can prove such an object new, so it stayed out of created_objects and the delete
+        // tools refused it.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        await tenant.ExecuteCommandAsync("$global:simHiddenAttendants = @('Main AA')", Cancellation);
+        using var host = Target(tenant);
+        var tools = host.Tool<MigrationTools>();
+        async Task<JsonElement> RunAsync()
+        {
+            var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+            return McpTestHost.Parse(await tools.ImportMigrationPackage(
+                package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+        }
+
+        Assert.False((await RunAsync()).GetProperty("complete").GetBoolean());
+        await tenant.ExecuteCommandAsync("$global:simRevealLate = $true", Cancellation);
+        var second = await RunAsync();
+        Assert.True(second.GetProperty("complete").GetBoolean(), second.ToString());
+
+        var id = MigrationImportJournal.Read(package, SimulatedMigrationTarget.TenantId).Entries["attendant:" + SimulatedMigrationSource.MainAttendant].Id;
+        var recorded = Assert.Single(
+            McpTestHost.Parse(host.Tool<HealthAndBackupTools>().CreatedObjects()).GetProperty("objects").EnumerateArray(),
+            item => item.GetProperty("type").GetString() == "autoAttendant" && item.GetProperty("displayName").GetString() == "Main AA");
+        Assert.Equal(id, recorded.GetProperty("objectId").GetString());
+    }
+
+    [Fact]
+    public async Task McpImport_RunsOnWhatItsComparisonRead_WhenTheFullBackupFails()
+    {
+        // In the live migration the full backup failed and the import could not run at all.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        using var tenant = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        // The backup reads are not stood in for in this tenant, so the full backup fails.
+        using var host = new McpTestHost(skipBackup: false, powerShell: tenant).Connected();
+        host.Get<ISessionManager>().UpdateTenantInfo(SimulatedMigrationTarget.TenantId, "Fabrikam AG");
+        var tools = host.Tool<MigrationTools>();
+
+        var planned = McpTestHost.Parse(await tools.ImportMigrationPackage(package, domainMap: SimulatedMigrationTarget.DomainMap, cancellationToken: Cancellation));
+        var applied = McpTestHost.Parse(await tools.ImportMigrationPackage(
+            package, domainMap: SimulatedMigrationTarget.DomainMap, planId: planned.GetProperty("change").GetProperty("planId").GetString(), cancellationToken: Cancellation));
+
+        Assert.True(applied.GetProperty("complete").GetBoolean(), applied.ToString());
+        Assert.Contains("failed:", applied.ToString(), StringComparison.Ordinal);
+        var file = Assert.Single(Directory.GetFiles(Path.Combine(host.DataDirectory, "backups"), MigrationTools.TargetReadPrefix + "*.json", SearchOption.AllDirectories));
+        Assert.Contains("phonedesk.migrationTargetRead", await File.ReadAllTextAsync(file, Cancellation), StringComparison.Ordinal);
+        var ledger = McpTestHost.Parse(host.Tool<HealthAndBackupTools>().CreatedObjects()).GetProperty("objects").EnumerateArray()
+            .Select(item => item.GetProperty("type").ToString() + " " + item.GetProperty("displayName").GetString())
+            .ToList();
+        Assert.Contains("autoAttendant Main AA", ledger);
+        await SimulatedMigrationTarget.AssertExpectedStateAsync(tenant);
     }
 
     [Fact]
@@ -634,6 +738,38 @@ public sealed class MigrationImportTests : IDisposable
         var outcome = await ApplyAsync(target, second);
         Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
         Assert.Contains("OboResourceAccountIds=spare@fabrikam.com;", await QueueLineAsync(target, "Channel CQ"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Import_SetsTheRestOfACallerId_WhenAnEarlierRunCouldSetOnlyPartOfIt()
+    {
+        // The caller-ID step was done once it ran, so the account left out the first time was never set.
+        var package = await SimulatedMigrationTarget.WritePackageAsync(_folder);
+        EditPackage(package, document =>
+        {
+            Named(document, "callQueues", "Channel CQ")["oboResourceAccountIds"] =
+                new JsonArray(SimulatedMigrationSource.AttendantAccount, SimulatedMigrationSource.SpareAccount);
+            document["resourceAccounts"]!.AsArray()
+                .Single(account => account!["userPrincipalName"]!.GetValue<string>() == "spare@contoso.com")!["userPrincipalName"] = "spare@elsewhere.example";
+        });
+        using var target = new SimulatedTenantPowerShell(SimulatedMigrationTarget.Tenant);
+        var callerId = MigrationImport.CallerIdKind + ":queue:" + SimulatedMigrationSource.ChannelQueue;
+        static string CallerIds(string queue) => queue.Split("OboResourceAccountIds=")[1].Split(';')[0];
+
+        var plan = await CompareAsync(target, package);
+        Assert.Contains(plan.Pending, step => step.Key == callerId + "/1");
+        var first = await ApplyAsync(target, plan);
+        Assert.True(first.Succeeded, string.Join(" ", first.Failed.Concat(first.Skipped)));
+        Assert.Equal("raaa-main@fabrikam.com", CallerIds(await QueueLineAsync(target, "Channel CQ")));
+
+        var second = await CompareAsync(target, package, domainMap: SimulatedMigrationTarget.DomainMap + "; elsewhere.example=fabrikam.com");
+        Assert.Contains(second.Pending, step => step.Key == callerId);
+        var outcome = await ApplyAsync(target, second);
+        Assert.True(outcome.Succeeded, string.Join(" ", outcome.Failed.Concat(outcome.Skipped)));
+        var both = CallerIds(await QueueLineAsync(target, "Channel CQ"));
+        Assert.Contains("raaa-main@fabrikam.com", both, StringComparison.Ordinal);
+        Assert.Contains("spare@fabrikam.com", both, StringComparison.Ordinal);
+        Assert.Empty((await CompareAsync(target, package, domainMap: SimulatedMigrationTarget.DomainMap + "; elsewhere.example=fabrikam.com")).Pending);
     }
 
     private static async Task<string> QueueLineAsync(SimulatedTenantPowerShell target, string name)

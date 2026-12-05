@@ -455,8 +455,8 @@ jobs:
     name: PR Validate ${{ matrix.runtime }}
     # Build + test + publish on every runtime without releasing. It runs for pull requests nobody
     # tests locally (Dependabot and the bundled-module update) and when it is started by hand with
-    # validate_ref. Other pull requests are tested locally before they are opened; their checks
-    # are the Semgrep scan and the Codex review. The release pull request has no run of its own.
+    # validate_ref. Other pull requests are tested locally before they are opened; their only
+    # check is the Semgrep scan. The release pull request has no run of its own.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.validate_ref != '') ||
       (github.event_name == 'pull_request' &&

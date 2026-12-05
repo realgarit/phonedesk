@@ -1,5 +1,5 @@
-# Native Codex Code Review is configured in Codex Cloud. This workflow keeps
-# the deterministic Semgrep scan in CI and never needs an AI API key.
+# The deterministic Semgrep scan of every pull request. It is the only review
+# check on GitHub and never needs an AI API key.
 name: semgrep-review
 
 on:

@@ -920,7 +920,7 @@ namespace PhoneDesk.ViewModels
             {
                 if (line.StartsWith("RESOURCEACCOUNT:") && line.Length > 16)
                 {
-                    var accountData = line.Substring(16).Split('|');
+                    var accountData = PhoneDesk.Operations.TenantOutputParser.SplitListRow("RESOURCEACCOUNT:", line.Substring(16));
                     if (accountData.Length >= 4)
                     {
                         var account = new ResourceAccount(
@@ -944,7 +944,7 @@ namespace PhoneDesk.ViewModels
             {
                 if (line.StartsWith("AUTOATTENDANT:") && line.Length > 14)
                 {
-                    var aaData = line.Substring(14).Split('|');
+                    var aaData = PhoneDesk.Operations.TenantOutputParser.SplitListRow("AUTOATTENDANT:", line.Substring(14));
                     if (aaData.Length >= 4)
                     {
                         var autoAttendant = new AutoAttendant(

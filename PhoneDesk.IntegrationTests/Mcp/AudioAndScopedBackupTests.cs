@@ -151,7 +151,7 @@ public sealed class AudioAndScopedBackupTests
         Assert.Equal(1, explicitBackup.GetProperty("backup").GetProperty("autoAttendants").GetInt32());
         Assert.Equal(2, explicitBackup.GetProperty("backup").GetProperty("schedules").GetInt32());
 
-        // A change that has no scoped backup still stops when the full backup fails.
+        // A create's own backup is a read of the topology; it stops when that read is not complete either.
         var group = McpTestHost.Parse(await host.Tool<ProvisioningTools>().LookupOrCreateForTest(host, Cancellation));
         Assert.Contains("backup failed", group.GetProperty("error").GetString());
     }

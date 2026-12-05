@@ -17,6 +17,10 @@ namespace PhoneDesk.Services.ScriptBuilders
     ///
     /// This is a NEW read query added to the existing pipeline; it does not modify any existing
     /// ScriptBuilder text or the MSAL/Graph authentication behaviour.
+    ///
+    /// AgentIds are the IDs of the call queue's Users and of its Agents, each once (operator-approved
+    /// change of 2026-12-04): Teams fills Agents some time after users are set, and Users alone
+    /// misses the members of agent groups.
     /// </summary>
     public class DashboardScriptBuilder
     {
@@ -66,7 +70,15 @@ try {
 try {
     $callQueues = Get-CsCallQueue -ErrorAction Stop
     foreach ($cq in $callQueues) {
-        $agents = (($cq.Agents | ForEach-Object { $_.ObjectId }) -join ',')
+        # Users holds the users set on the queue at once; Teams fills Agents (users and group members)
+        # some time later, so a new queue showed no agents. Both, each ID once.
+        $agentIds = [System.Collections.Generic.List[string]]::new()
+        $agentSeen = @{}
+        foreach ($agentId in (@($cq.Users) + @($cq.Agents | ForEach-Object { $_.ObjectId }))) {
+            $agentText = [string]$agentId
+            if ($agentText -and -not $agentSeen.ContainsKey($agentText)) { $agentSeen[$agentText] = $true; $agentIds.Add($agentText) }
+        }
+        $agents = ($agentIds -join ',')
         $dls = ($cq.DistributionLists -join ',')
         $ras = ($cq.ApplicationInstances -join ',')
         Write-Host (""TOPCQ: {0}|{1}|{2}|{3}|{4}|{5}|{6}"" -f $cq.Name, $cq.Identity, $cq.RoutingMethod, $cq.AgentAlertTime, $agents, $dls, $ras)

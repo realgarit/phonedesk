@@ -568,12 +568,18 @@ internal sealed class ProvisioningTools
         });
 
     private ChangeRequest Creating(TenantObjectType type, string key, string operation, string script, string summary)
-        => new(operation, key, script, summary)
+    {
+        // Without a full backup (it failed, or it is switched off) a read of the name right before the
+        // change is the backup and the proof that the object is new.
+        IReadOnlyCollection<string>? namesBefore = null;
+        return new(operation, key, script, summary)
         {
+            ScopedBackupAsync = _guard.BeforeCreate(type, key, names => namesBefore = names),
             // A failed script can still have created the object; the guard then confirms it in the tenant.
-            OnSuccessAsync = (result, token) => _guard.ClaimAsync(type, key, operation, result.RawOutput, token),
-            OnFailureAsync = (result, token) => _guard.ClaimAfterFailureAsync(type, key, operation, result, token)
+            OnSuccessAsync = (result, token) => _guard.ClaimAsync(type, key, operation, result.RawOutput, token, namesBefore),
+            OnFailureAsync = (result, token) => _guard.ClaimAfterFailureAsync(type, key, operation, result, token, namesBefore)
         };
+    }
 
     /// <summary>A UPN without a domain gets the fallback domain, as on the desktop pages; any other malformed UPN is refused.</summary>
     internal static string CompleteUpn(string upn, string? fallbackDomain)

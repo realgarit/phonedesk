@@ -482,7 +482,7 @@ namespace PhoneDesk.ViewModels
             {
                 if (line.StartsWith("GROUP:"))
                 {
-                    var groupData = line.Substring(6).Split('|');
+                    var groupData = PhoneDesk.Operations.TenantOutputParser.SplitListRow("GROUP:", line.Substring(6));
                     if (groupData.Length >= 4)
                     {
                         var group = new M365Group(

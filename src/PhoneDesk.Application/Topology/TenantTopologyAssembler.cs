@@ -77,9 +77,26 @@ namespace PhoneDesk.Services
 
         private static string Payload(string line, string prefix) => line.Substring(prefix.Length).Trim();
 
-        private static TopologyResourceAccount? ParseResourceAccount(string payload)
+        /// <summary>
+        /// The fields of a line whose first field is a name and whose other fields cannot hold a '|'
+        /// (IDs, numbers, kinds). A line with more fields than the script writes has a '|' in the
+        /// name: it stays in the name instead of moving every other field one place.
+        /// </summary>
+        private static string[] Fields(string payload, int count)
         {
             var f = payload.Split('|');
+            if (f.Length <= count)
+            {
+                return f;
+            }
+
+            var extra = f.Length - count;
+            return new[] { string.Join('|', f[..(extra + 1)]) }.Concat(f[(extra + 1)..]).ToArray();
+        }
+
+        private static TopologyResourceAccount? ParseResourceAccount(string payload)
+        {
+            var f = Fields(payload, 6);
             if (f.Length < 6)
             {
                 return null;
@@ -96,7 +113,7 @@ namespace PhoneDesk.Services
 
         private static TopologyAutoAttendant? ParseAutoAttendant(string payload)
         {
-            var f = payload.Split('|');
+            var f = Fields(payload, 7);
             if (f.Length < 4)
             {
                 return null;
@@ -114,7 +131,7 @@ namespace PhoneDesk.Services
 
         private static TopologyCallQueue? ParseCallQueue(string payload)
         {
-            var f = payload.Split('|');
+            var f = Fields(payload, 7);
             if (f.Length < 4)
             {
                 return null;

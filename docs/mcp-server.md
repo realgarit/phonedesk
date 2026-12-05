@@ -272,7 +272,7 @@ What a person must decide is in `openPoints`, in the tool result and in the pack
 | `userNotFound`, `groupNotFound` | A user or group that an object names does not exist. It is left out. |
 | `audioNotDownloaded` | An audio file could not be downloaded. The objects that use it are created without it. |
 | `channelAgents` | A call queue takes its agents from a Teams channel. A voice-enabled channel is not created. |
-| `settingsNotMigrated` | An object has settings that this version does not create again, for example a recording template. |
+| `settingsNotMigrated` | An object has settings that this version does not create again, for example a recording template. A setting that holds `None`, the default of an enum setting, is not named; a free-text setting (its name holds `Text`) is named also when its text is `None`. |
 | `targetNotInPackage` | Calls go to an object that is not in the package. |
 | `resourceAccountUnused` | A resource account serves no auto attendant and no call queue. |
 | `resourceAccountDetailsNotRead` | A resource account was not found in the directory, so its usage location and licenses are not known. |
@@ -319,11 +319,50 @@ What the import does:
   create keeps its usage location, and one that serves another object blocks the import. Phone
   numbers are never copied.
 - An auto attendant, call queue or schedule name that is taken blocks the import, and so does a
-  resource account whose domain the target does not have. Give a prefix or a domain map.
+  resource account whose domain the target does not have. Give a prefix or a domain map. Objects
+  that a run of 3.44.0 or earlier left in the target are not in its journal and block in the same
+  way: remove them in Teams, or give a prefix.
 - An exit whose target is not created falls back to the Teams default; a menu option whose target
   is missing hangs up. Auto attendants that send calls to each other are created one after the
   other, and the call that closes the circle is left out with a point.
 - The description of a call queue is not created again: `New-CsCallQueue` has no such setting.
+- The dial-by-name setting of an auto attendant (`UserNameExtension`) is not sent with
+  `New-CsAutoAttendant`, because MicrosoftTeams 8.1.0 then fails after the auto attendant is made.
+  A value other than `None` is saved in its own step right after.
+- When a create step of an auto attendant, call queue or schedule reports an error, or Teams
+  answers without an ID, the import reads the tenant for an object of that name the run has not
+  recorded yet. One such object is recorded as created, with a failure line, so a second run does
+  not make it again; two such objects record nothing. A name whose search found nothing is not
+  searched again later in the run, and the waits of all searches together are at most one minute.
+  When every failed step made its object this way, the result says so: check those objects in
+  Teams, nothing is left to run (`session_status` shows `completeCheckInTeams`). A step that made
+  a resource account or group and then failed at a license, usage location or member is still to
+  do, and the next run does it.
+- When the search after a failed create finds nothing, the journal keeps the name the step used.
+  When Teams shows the object later, the next comparison uses the only object of that name, with
+  the point `createdAfterError`, when no other failed create of the import used the name, no
+  object of the same kind in the journal has its ID, and a few of its settings are the package's
+  (language and time zone of an auto attendant, language and routing method of a call queue, type
+  of a schedule). The run writes it to the journal and to `created_objects`, so it is the import's
+  own from then on. Otherwise the comparison blocks with `nameTakenAfterError`: check the object
+  in Teams. An object a person made by hand under that name with the same settings is taken as the
+  import's own.
+- Two objects of the package with one name (such as two "After Hours Schedule") are both created.
+  When an earlier run made only one of them, the next run creates the other: the name is held by
+  the import itself.
+- A resource account that is no auto attendant's or call queue's own account is created too: the
+  caller-ID account of a queue, and an auto attendant or call queue account that serves nothing
+  (the point `accountUnused` says so; such an account gets a license when the source account had
+  one, and can be deleted afterwards).
+  The caller ID is set after the queue exists, in its own step, so a caller ID that Teams does not
+  take yet, or an account whose create failed, holds back only that step and not the queue's exits.
+  A caller ID that becomes possible later (a domain map given, the account created) is set by the
+  next run, also when a run could set only some of a queue's caller-ID accounts. The import copies
+  no phone numbers; whether Teams takes a caller-ID account without a number is not verified, and
+  the step's error then says to assign a number and run again. Such an account never blocks the import: when it cannot be
+  created it is left out with the point `accountLeftOut`, and its queue is created without that
+  caller ID. Accounts of other applications are left out with the same point. The own accounts
+  get the free licenses first, then the caller-ID accounts.
 - New resource accounts take a while to be visible: a step that fails with "does not exist", "not found"
   or "invalid usage location" is tried again for up to two minutes. Any other error fails the step
   at once. A group member that is there already counts as added.
@@ -349,8 +388,11 @@ Open points of the comparison:
 | `attendantCycle` | Auto attendants send calls to each other; the call that closes the circle is left out. |
 | `callbackOff` | The callback of a call queue stays off: its e-mail group is not created. |
 | `licenseMissing` | No free license for a resource account. Assign it by hand. |
+| `accountLeftOut` | A caller-ID account, an account that serves nothing or one of another application is not created. The detail is the reason and its value, for example `domainMissing:contoso.com` or `otherApplication:<application ID>`. |
 | `createdEarlier` | An earlier run created the object under the name in the point. It is used under that name. |
-| `nameTaken`, `accountTaken`, `accountInUse`, `domainMissing`, `groupAmbiguous`, `groupNotCreatable`, `scheduleType` | Blocked: the import does not run until these are fixed. |
+| `createdAfterError` | An earlier run reported an error while it created the object, and the object appeared afterwards. It is used; check it in Teams. |
+| `accountUnused` | A resource account that serves no auto attendant or call queue of the package is created, with a license when the source account had one. |
+| `nameTaken`, `nameTakenAfterError`, `accountTaken`, `accountInUse`, `domainMissing`, `groupAmbiguous`, `groupNotCreatable`, `scheduleType` | Blocked: the import does not run until these are fixed. |
 
 The desktop app has the same import on the **Migration** page: **Import a package**, then the
 same prefix and domain map, **Check again** and **Create in this tenant**. A read-only window does
@@ -636,6 +678,22 @@ gives `retrievedAtUtc`. Long lists are read in parts with `offset` and `nextOffs
 `list_backups` shows every snapshot file of the tenant, so `compare_with_backup` can compare with
 an older state than the newest backup.
 
+The agents of a call queue are the users set on it plus the agents Teams lists for it (Teams fills
+its agent list some time after users are set). A backup written by 3.44.0 or earlier has only
+the agents Teams listed, so a comparison with such a backup can show agents that nobody added. The
+health rule "call queue without agents" counts the same agents: a queue with users set is not
+reported, also when Teams has not listed them yet. The documentation part of a backup,
+`tenant_details` and the tenant report still count only the agents Teams lists (their script is
+unchanged), so right after a queue is created they can show fewer agents than `list_call_queues`.
+
+The scripts write each object as one line of fields separated by `|`, and a name can hold a `|` too
+("Support | Zurich"). A snapshot and the list tools find where a name ends from the other fields
+(an ID, a fixed number of fields after the name, an auto attendant name read before). One case has
+no sure answer: when one auto attendant's name is another's followed by `|` and more ("A" and
+"A|B"), a call flow or menu row is given to the auto attendant whose call flow it names, else to the
+longer name; and a call flow whose menu name holds a `|` and differs from the call flow name can be
+split at the wrong `|`.
+
 The desktop Tenant Report is not a separate tool. `tenant_details` returns the same data in
 structured form, and the AI client writes the report in the language and layout you ask for.
 
@@ -646,10 +704,17 @@ The server enforces these rules itself. It does not rely on the AI client to fol
 1. **Plan first.** Every tool that changes the tenant must be called twice. The first call
    returns the exact script and a plan ID, and changes nothing. The second call, with the plan
    ID, runs it. A plan works once, expires after 15 minutes, and is refused when the arguments or
-   the configuration changed in between.
+   the configuration changed in between. The answer of the second call has `success` and
+   `status`: `failed` when the script failed or did not print its success line, also when it
+   caught the error itself and printed `ERROR:`. Read those, not the output.
 2. **Backup first.** Before the first change of a session the server reads the complete phone
    system of the tenant and writes it to a snapshot file. If the backup fails, the change does
-   not run. The snapshot is a record for comparison (`compare_with_backup`) and manual restore.
+   not run, unless a backup of what the change touches can be written instead: holiday changes
+   back up the auto attendants and schedules they touch, the create tools and
+   `create_holiday_schedule` read whether an object of the name exists (a read with a warning
+   stops the change, as it stops the full backup), and
+   `import_migration_package` writes what its comparison read of the target
+   (`phonedesk-migration-target-*.json`). These are written also when the backup is switched off. The snapshot is a record for comparison (`compare_with_backup`) and manual restore.
    It is not an automatic restore.
 3. **Delete only what the server created.** A delete tool accepts an object only when the server
    created it. The server counts an object as its own only when the backup taken before the change
@@ -666,7 +731,7 @@ Environment variables change these rules. Set them only when you understand the 
 
 | Variable | Effect |
 | --- | --- |
-| `PHONEDESK_MCP_SKIP_BACKUP=1` | Changes run without the automatic backup. The server then cannot prove that an object is new, so it records no created objects and the delete tools refuse everything. |
+| `PHONEDESK_MCP_SKIP_BACKUP=1` | Changes run without the automatic full backup. The create tools, `create_holiday_schedule` and `import_migration_package` still read the names in the tenant right before the change: that read is their backup and the proof that an object is new. Guided Setup steps and `bulk_setup` record no created objects without the full backup, and the delete tools refuse those. |
 | `PHONEDESK_MCP_ALLOW_DELETE_EXISTING=1` | Delete tools also accept objects the server did not create. The plan step and the unique-name check still apply. |
 | `PHONEDESK_MCP_DATA_DIR=<folder>` | Stores the server's files in another folder. |
 | `PHONEDESK_MCP_READ_ONLY=1` | The server only reads a tenant. See [A read-only server](#a-read-only-server-for-a-tenant-that-must-not-change). |
@@ -806,6 +871,12 @@ The server keeps its files in `%LOCALAPPDATA%\PhoneDesk\mcp` on Windows
 The Microsoft Store install redirects this folder into the package's own data folder.
 A read-only server uses the folder `mcp-read-only` beside it, or the subfolder `read-only` of the
 folder that `PHONEDESK_MCP_DATA_DIR` names.
+
+Two server entries in an MCP client that start the same program, both not read-only and without
+`PHONEDESK_MCP_DATA_DIR`, share this folder: the configuration, the list of created objects, the
+setup runs and the backups. Backups are kept per tenant and each created object is recorded with
+its tenant, but the configuration is one file. Give each entry its own
+`PHONEDESK_MCP_DATA_DIR` to keep them apart.
 
 | File or folder | Content |
 | --- | --- |

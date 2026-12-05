@@ -450,6 +450,16 @@ namespace PhoneDesk.ViewModels
                             UiTextKey.MigrationImportDoneStatus,
                             "Created {count} objects. Assign the phone numbers and work through the open points.",
                             new Dictionary<string, object?> { ["count"] = outcome.Created.Count })
+                    : outcome.OnlyErrorsAfterCreate
+                        ? GetText(
+                            UiTextKey.MigrationImportCheckStatus,
+                            "Created {count} objects. Teams reported an error after it made {failed} of them: {error} Check those in Teams; nothing is left to create.",
+                            new Dictionary<string, object?>
+                            {
+                                ["count"] = outcome.Created.Count,
+                                ["failed"] = outcome.Failed.Count,
+                                ["error"] = outcome.Failed.Select(problem => problem.Key + ": " + problem.Message).First()
+                            })
                         : GetText(
                             UiTextKey.MigrationImportPartialStatus,
                             "{count} steps failed or were skipped: {error} Fix the cause and create again: what was created is used again.",
@@ -613,12 +623,21 @@ namespace PhoneDesk.ViewModels
             MigrationImport.AccountKind => MigrationPackage.ResourceAccountType,
             MigrationImport.GroupKind => MigrationPackage.GroupType,
             MigrationImport.AudioKind => MigrationPackage.AudioFileType,
+            MigrationImport.SettingsKind => MigrationPackage.AutoAttendantType,
+            MigrationImport.CallerIdKind or "update" => MigrationPackage.CallQueueType,
             _ => kind
         };
 
         /// <summary>The point in the language of the page. Without a catalog the English text of <see cref="MigrationImport.Sentence"/> is shown.</summary>
         private string ImportPointText(MigrationImportPoint point)
         {
+            if (point.Code == MigrationImport.AccountLeftOut)
+            {
+                var reason = ImportPointText(MigrationImport.LeftOutReason(point));
+                return _translationService?.Get(UiTextKey.MigrationPointAccountLeftOut, new Dictionary<string, object?> { ["reason"] = reason })
+                       ?? MigrationImport.Sentence(point);
+            }
+
             UiTextKey? key = point.Code switch
             {
                 MigrationImport.UserLeftOut => UiTextKey.MigrationPointUserLeftOut,
@@ -629,7 +648,11 @@ namespace PhoneDesk.ViewModels
                 MigrationImport.AttendantCycle => UiTextKey.MigrationPointAttendantCycle,
                 MigrationImport.CallbackOff => UiTextKey.MigrationPointCallbackOff,
                 MigrationImport.CreatedEarlier => UiTextKey.MigrationPointCreatedEarlier,
+                MigrationImport.CreatedAfterError => UiTextKey.MigrationPointCreatedAfterError,
+                MigrationImport.OtherApplication => UiTextKey.MigrationPointOtherApplication,
                 MigrationImport.NameTaken => UiTextKey.MigrationPointNameTaken,
+                MigrationImport.NameTakenAfterError => UiTextKey.MigrationPointNameTakenAfterError,
+                MigrationImport.AccountUnused => UiTextKey.MigrationPointAccountUnused,
                 MigrationImport.AccountTaken => UiTextKey.MigrationPointAccountTaken,
                 MigrationImport.AccountInUse => UiTextKey.MigrationPointAccountInUse,
                 MigrationImport.DomainMissing => UiTextKey.MigrationPointDomainMissing,

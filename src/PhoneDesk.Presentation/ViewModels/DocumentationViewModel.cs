@@ -408,7 +408,7 @@ namespace PhoneDesk.ViewModels
                     {
                         if (line.StartsWith("DOCDATA_TENANT:") && line.Length > 15)
                         {
-                            var parts = line.Substring(15).Split('|');
+                            var parts = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(15), 4);
                             if (parts.Length >= 4)
                             {
                                 tenantName = parts[0].Trim();
@@ -574,13 +574,13 @@ namespace PhoneDesk.ViewModels
 
                 if (inRa && line.StartsWith("DOCDATA_RA:"))
                 {
-                    var p = line.Substring(11).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(11), 5);
                     if (p.Length >= 5)
                         raList.Add(new RaInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim()));
                 }
                 if (inAssoc && line.StartsWith("DOCDATA_ASSOC:"))
                 {
-                    var p = line.Substring(14).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(14), 4);
                     if (p.Length >= 4)
                         assocList.Add(new AssocInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim()));
                 }
@@ -599,31 +599,32 @@ namespace PhoneDesk.ViewModels
 
                 if (line.StartsWith("DOCDATA_AA:"))
                 {
-                    var p = line.Substring(11).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitAutoAttendantRow(line.Substring(11));
                     if (p.Length >= 6)
                         aaList.Add(new AaInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim(), p[5].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_AA_MENU:"))
                 {
-                    var p = line.Substring(16).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitMenuOptionRow(
+                        line.Substring(16), aaList.Select(item => item.Name).ToArray(), callFlows.Select(item => (item.AaName, item.FlowName)).ToArray());
                     if (p.Length >= 5)
                         menuOptions.Add(new MenuOption(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_AA_CF:"))
                 {
-                    var p = line.Substring(14).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitCallFlowRow(line.Substring(14), aaList.Select(item => item.Name).ToArray());
                     if (p.Length >= 3)
                         callFlows.Add(new CallFlow(p[0].Trim(), p[1].Trim(), p[2].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_AA_CHA:"))
                 {
-                    var p = line.Substring(15).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(15), 4);
                     if (p.Length >= 4)
                         chaList.Add(new ChaInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_AA_OP:"))
                 {
-                    var p = line.Substring(14).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(14), 3);
                     if (p.Length >= 3)
                         operatorList.Add((p[0].Trim(), p[1].Trim(), p[2].Trim()));
                 }
@@ -642,14 +643,14 @@ namespace PhoneDesk.ViewModels
 
                 if (line.StartsWith("DOCDATA_CQ:"))
                 {
-                    var p = line.Substring(11).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(11), 10);
                     if (p.Length >= 10)
                         cqList.Add(new CqInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim(),
                             int.TryParse(p[5].Trim(), out var c) ? c : 0, p[6].Trim(), p[7].Trim(), p[8].Trim(), p[9].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_CQ_AGENT:"))
                 {
-                    var p = line.Substring(17).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitAgentRow(line.Substring(17));
                     if (p.Length >= 5)
                         agentList.Add(new AgentInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim()));
                     else if (p.Length >= 3)
@@ -657,19 +658,19 @@ namespace PhoneDesk.ViewModels
                 }
                 else if (line.StartsWith("DOCDATA_CQ_OVERFLOW:"))
                 {
-                    var p = line.Substring(20).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(20), 4);
                     if (p.Length >= 4)
                         overflowList.Add(new OverflowTimeout(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_CQ_TIMEOUT:"))
                 {
-                    var p = line.Substring(19).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(19), 4);
                     if (p.Length >= 4)
                         timeoutList.Add(new OverflowTimeout(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_CQ_DL:"))
                 {
-                    var p = line.Substring(14).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(14), 2);
                     if (p.Length >= 2)
                         dlList.Add((p[0].Trim(), p[1].Trim()));
                 }
@@ -688,19 +689,19 @@ namespace PhoneDesk.ViewModels
 
                 if (line.StartsWith("DOCDATA_SCHED:"))
                 {
-                    var p = line.Substring(14).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(14), 4);
                     if (p.Length >= 4)
                         schedList.Add(new ScheduleInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), int.TryParse(p[3].Trim(), out var c) ? c : 0));
                 }
                 else if (line.StartsWith("DOCDATA_SCHED_DR:"))
                 {
-                    var p = line.Substring(17).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(17), 3);
                     if (p.Length >= 3)
                         dateRanges.Add(new ScheduleDateRange(p[0].Trim(), p[1].Trim(), p[2].Trim()));
                 }
                 else if (line.StartsWith("DOCDATA_SCHED_WK:"))
                 {
-                    var p = line.Substring(17).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(17), 4);
                     if (p.Length >= 4)
                         weeklyList.Add(new ScheduleWeekly(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim()));
                 }
@@ -734,7 +735,7 @@ namespace PhoneDesk.ViewModels
                 if (line.Contains("DOCDATA_USER_END")) { inSection = false; continue; }
                 if (inSection && line.StartsWith("DOCDATA_USER:"))
                 {
-                    var p = line.Substring(13).Split('|');
+                    var p = TenantDocumentationSnapshotParser.SplitNameFirst(line.Substring(13), 6);
                     if (p.Length >= 6)
                         userList.Add(new UserInfo(p[0].Trim(), p[1].Trim(), p[2].Trim(), p[3].Trim(), p[4].Trim(), p[5].Trim()));
                 }

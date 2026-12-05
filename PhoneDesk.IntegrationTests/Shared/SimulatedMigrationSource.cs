@@ -168,7 +168,7 @@ public static class SimulatedMigrationSource
         $global:simAttendants = @(
             [pscustomobject]@{
                 Identity = 'a1000000-0000-4000-8000-000000000001'; Name = 'Main AA'; LanguageId = 'de-DE'; TimeZoneId = 'W. Europe Standard Time'; VoiceId = 'Female'
-                VoiceResponseEnabled = $true; UserNameExtension = ''
+                VoiceResponseEnabled = $true; UserNameExtension = 'None'
                 Operator = (& $simTarget 'b2000000-0000-4000-8000-000000000002' 'User')
                 DefaultCallFlow = [pscustomobject]@{
                     Id = 'f0000000-0000-4000-8000-000000000001'; Name = 'Main AA Default Call Flow'; ForceListenMenuEnabled = $true
@@ -209,7 +209,7 @@ public static class SimulatedMigrationSource
             },
             [pscustomobject]@{
                 Identity = 'a2000000-0000-4000-8000-000000000002'; Name = 'Night AA'; LanguageId = 'en-US'; TimeZoneId = 'UTC'; VoiceId = 'Male'
-                VoiceResponseEnabled = $false; UserNameExtension = ''; Operator = $null
+                VoiceResponseEnabled = $false; UserNameExtension = 'Office'; Operator = $null
                 DefaultCallFlow = [pscustomobject]@{
                     Id = 'f0000000-0000-4000-8000-000000000004'; Name = 'Night AA Default Call Flow'; ForceListenMenuEnabled = $false; Greetings = @()
                     Menu = [pscustomobject]@{ Name = 'Night'; DialByNameEnabled = $false; DirectorySearchMethod = 'None'; Prompts = @()
@@ -217,7 +217,8 @@ public static class SimulatedMigrationSource
                 }
                 CallFlows = @(); CallHandlingAssociations = @(); DirectoryLookupScope = $null
                 AuthorizedUsers = @(); HideAuthorizedUsers = @(); ApplicationInstances = @()
-                MainlineAttendantEnabled = $false
+                # The enum default: not a setting a person must migrate.
+                MainlineAttendantEnabled = $false; MainlineAttendantAgentVoiceId = 'None'
             })
         function global:Get-CsAutoAttendant { [CmdletBinding()] param($Identity, $NameFilter, $First, $Skip)
             if ($Identity) { return @($global:simAttendants | Where-Object { $_.Identity -eq $Identity }) }

@@ -127,6 +127,27 @@ internal sealed class TenantGateway
     }
 
     /// <summary>
+    /// Reads the topology and refuses a read that is not complete (a warning, an error line or no
+    /// completion marker), as the full backup does. For a read that must prove a name is absent.
+    /// </summary>
+    public async Task<TenantTopology> GetCompleteTopologyAsync(CancellationToken cancellationToken)
+    {
+        RequireReady();
+        var result = await ReadAsync(_commands.GetRetrieveTenantTopologyCommand(), "RetrieveTenantTopology", cancellationToken);
+        var problem = result.IsSuccess
+            ? PhoneDesk.Operations.TenantSnapshotCollector.IncompleteTopology(result.Value)
+            : result.ErrorMessage ?? "the tenant topology could not be read";
+        if (problem is not null)
+        {
+            throw new InvalidDataException("The tenant topology read is not complete: " + problem);
+        }
+
+        var topology = _topologyAssembler.Assemble(result.Value, DateTimeOffset.UtcNow);
+        _topologyCache.Set(TenantId, topology);
+        return topology;
+    }
+
+    /// <summary>
     /// The latest snapshot, or null when a change ran after it was read. Reads that must show the
     /// tenant as it is now use this; the backup and the baseline keep the older snapshot.
     /// </summary>

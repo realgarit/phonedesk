@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PhoneDesk.Portability;
+using PhoneDesk.Services;
 using PhoneDesk.Services.Interfaces;
 
 namespace PhoneDesk.Mcp;
@@ -105,10 +106,14 @@ internal sealed class CreatedObjectGuard
     /// Records an object whose own "created" line is in the output of a script that made several
     /// objects. The script can have failed later, and the tenant does not have to show the object
     /// yet: a new resource account is not visible for some seconds. The pre-change backup must
-    /// still show that the object did not exist before.
+    /// still show that the object did not exist before; without that backup, the names the tenant
+    /// held right before the change (<paramref name="namesBefore"/>) are the proof.
     /// </summary>
-    public Task ClaimProvenAsync(TenantObjectType type, string name, string operation, string? output, CancellationToken cancellationToken)
-        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: true, null, cancellationToken);
+    /// <param name="knownId">The immutable ID the script printed for the object. It is stored without a read of the tenant.</param>
+    public Task ClaimProvenAsync(
+        TenantObjectType type, string name, string operation, string? output, CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? namesBefore = null, string? knownId = null)
+        => ClaimAndStoreIdAsync(type, name, operation, output, provenByItsOwnOutputLine: true, namesBefore, cancellationToken, knownId);
 
     /// <summary>Records a created object and stores its immutable ID when the tenant already shows it.</summary>
     public Task ClaimAsync(
@@ -118,11 +123,32 @@ internal sealed class CreatedObjectGuard
 
     private async Task ClaimAndStoreIdAsync(
         TenantObjectType type, string name, string operation, string? output, bool provenByItsOwnOutputLine,
-        IReadOnlyCollection<string>? namesBefore, CancellationToken cancellationToken)
+        IReadOnlyCollection<string>? namesBefore, CancellationToken cancellationToken, string? knownId = null)
     {
         Claim(type, name, operation, output, provenByItsOwnOutputLine, namesBefore);
         if (type == TenantObjectType.M365Group || !_ledger.Contains(_tenant.TenantId, type, name))
         {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(knownId))
+        {
+            // The ledger holds one ID per name. When it holds another ID already, a second object of the
+            // name was made (two package objects of one name): the first keeps its entry while it exists,
+            // so it can still be confirmed as this server's own; the second is not named by the ledger.
+            var recorded = _ledger.Find(_tenant.TenantId, type, name)?.ObjectId;
+            if (!string.IsNullOrWhiteSpace(recorded) && !SameName(recorded, knownId) &&
+                await StillExistsAsync(type, name, recorded, cancellationToken))
+            {
+                lock (_awaitingObjectId)
+                {
+                    _awaitingObjectId.Remove(Pending(type, name));
+                }
+
+                return;
+            }
+
+            TryStoreObjectId(type, name, new[] { knownId });
             return;
         }
 
@@ -200,6 +226,25 @@ internal sealed class CreatedObjectGuard
         }
     }
 
+    /// <summary>
+    /// Records an object the migration import took up after an error: an earlier run's create of the
+    /// name failed, the comparison that planned that create found the name free, and the object found
+    /// afterwards has the settings of the package (point <c>createdAfterError</c>). No
+    /// backup can prove it new, because the backup before this run already shows it. An entry the
+    /// ledger has for the name already is kept.
+    /// </summary>
+    public void ClaimAdopted(TenantObjectType type, string name, string operation, string objectId)
+    {
+        if (type == TenantObjectType.M365Group || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(objectId) ||
+            _ledger.Contains(_tenant.TenantId, type, name))
+        {
+            return;
+        }
+
+        _ledger.Record(_tenant.TenantId, type, name, operation, name);
+        _ledger.SetObjectId(_tenant.TenantId, type, name, objectId);
+    }
+
     public void Forget(TenantObjectType type, string key) => _ledger.Remove(_tenant.TenantId, type, key);
 
     /// <summary>Throws when a delete tool must not remove the object.</summary>
@@ -253,6 +298,55 @@ internal sealed class CreatedObjectGuard
                 "The created object no longer exists. Nothing is deleted.");
         }
     }
+
+    /// <summary>True when the tenant still has an object of the name with this ID; also when the tenant cannot be read.</summary>
+    private async Task<bool> StillExistsAsync(TenantObjectType type, string key, string objectId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await FindObjectIdsAsync(type, key, cancellationToken)).Any(id => SameName(id, objectId));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The scoped backup of a change that creates one object: whether the tenant holds an object of the
+    /// name right before the change. A create touches no object that exists, so this is its whole
+    /// "before"; the names are handed to the caller as the proof that the object is new when no full
+    /// backup proves it (it failed, or it is switched off).
+    /// </summary>
+    public Func<CancellationToken, Task<ScopedBackupInfo>> BeforeCreate(TenantObjectType type, string name, Action<IReadOnlyCollection<string>> namesBefore)
+        => async token =>
+        {
+            // The read must be complete: a partial one would call an object of another person new.
+            var topology = await _tenant.GetCompleteTopologyAsync(token);
+            var existed = type switch
+            {
+                TenantObjectType.M365Group => topology.Groups.Any(item => SameName(item.DisplayName, name)),
+                TenantObjectType.CallQueue => topology.CallQueues.Any(item => SameName(item.Name, name)),
+                TenantObjectType.AutoAttendant => topology.AutoAttendants.Any(item => SameName(item.Name, name)),
+                TenantObjectType.ResourceAccount => topology.ResourceAccounts.Any(item => SameName(item.UserPrincipalName, name)),
+                _ => throw new InvalidOperationException($"No create check for {type}.")
+            };
+            var folder = _environment.BackupDirectory(_tenant.TenantId);
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "phonedesk-create-check-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture) + ".json");
+            await File.WriteAllTextAsync(file, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                kind = "phonedesk.createCheck",
+                schemaVersion = 1,
+                tenantId = _tenant.TenantId,
+                type = type.ToString(),
+                name,
+                existedBefore = existed,
+                note = "A create touches no object that exists: the tenant was read for an object of this name right before the change."
+            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), token);
+            namesBefore(existed ? new[] { name } : Array.Empty<string>());
+            return new ScopedBackupInfo(file, 0, 0, 0, 0);
+        };
 
     /// <summary>True when the live tenant still has the object. Reads the tenant again.</summary>
     public async Task<bool> ExistsAsync(TenantObjectType type, string key, CancellationToken cancellationToken)
@@ -315,7 +409,7 @@ internal sealed class CreatedObjectGuard
         return (result.Value ?? string.Empty)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(line => line.StartsWith(marker, StringComparison.Ordinal))
-            .Select(line => line[marker.Length..].Split('|'))
+            .Select(line => TenantDocumentationSnapshotParser.SplitNameFirst(line[marker.Length..], 4))
             .Where(fields => fields.Length >= 2 && SameName(fields[0], name))
             .Select(fields => fields[1].Trim())
             .ToList();

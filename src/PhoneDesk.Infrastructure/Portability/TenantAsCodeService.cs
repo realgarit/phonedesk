@@ -708,9 +708,12 @@ public sealed class TenantAsCodeService : ITenantAsCodeService
         {
             throw new InvalidDataException($"Each topology {description} must have a stable identifier.");
         }
-        if (ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+        var duplicate = ids.GroupBy(id => id, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1);
+        if (duplicate is not null)
         {
-            throw new InvalidDataException($"The topology contains a duplicate {description} identifier.");
+            // Name the value, so the operator can find the two records in the tenant.
+            throw new InvalidDataException(
+                $"The topology contains a duplicate {description} identifier: '{duplicate.Key}' ({duplicate.Count()} entries).");
         }
     }
 

@@ -37,7 +37,8 @@ jobs:
       - name: Post PR comment
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR_NUMBER" --body-file comment.md
 
       - name: Fail check if findings exist
         run: |

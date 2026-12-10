@@ -89,6 +89,8 @@ Every feature and every fix goes into both heads in the same change: the desktop
 
 ## Working notes
 
+- 2026-12-10: CI is hosting only (owner's decision for all his repositories). Nothing changed in `build.yml`: ordinary pull requests only get the Semgrep scan. Run the checks on your machine before a PR. CI will not catch a failing test. Dependabot merges every minor and patch update by itself now; major updates wait for a person.
+
 - 2026-10-12 - Operator accepted Avalonia 11 as the compatibility boundary for #203. Explicit NuGet upper bounds and Dependabot exclusions enforce it; docs/dependency-limits.md records the verified failures and the conditions for a future migration.
 
 - 2026-10-12 - Release 3.29.3 includes the compatible dependency wave from #201. Keep the release-please manifest aligned with version.txt, composition-root version, Windows manifest and displayed ConstantsService version. Dependency validation passed 691 local tests and all four platform PR jobs.

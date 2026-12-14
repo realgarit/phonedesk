@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.44.2](https://github.com/realgarit/phonedesk/compare/v3.44.1...v3.44.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** bump bundled PowerShell module versions ([8732243](https://github.com/realgarit/phonedesk/commit/87322436494f6314381bb3b36e64551cc9e58b58))
+* **deps:** bump bundled PowerShell module versions ([58dce28](https://github.com/realgarit/phonedesk/commit/58dce28ea9ccf6a3ca5d0cfd8d13810409479c01))
+* prevent user-scope Graph module auto-load and bump PowerShell SDK to 7.6.11 ([624d162](https://github.com/realgarit/phonedesk/commit/624d1628795efc3a774bba59c9e5996ff8852ee3))
+* prevent user-scope Graph module auto-load and bump PowerShell SDK to 7.6.11 ([ec59d34](https://github.com/realgarit/phonedesk/commit/ec59d349afca2032b6408b0eefc1de0d57e22e72))
+
 ## [3.44.1](https://github.com/realgarit/phonedesk/compare/v3.44.0...v3.44.1) (2026-12-05)
 
 

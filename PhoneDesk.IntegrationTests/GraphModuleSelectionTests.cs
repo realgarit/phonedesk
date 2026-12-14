@@ -1,3 +1,4 @@
+using PhoneDesk.Operations;
 using PhoneDesk.Services;
 using PhoneDesk.Services.ScriptBuilders;
 
@@ -81,6 +82,56 @@ public sealed class GraphModuleSelectionTests : IDisposable
         Assert.Contains("SUCCESS: Connected to Microsoft Graph", result.Output);
         Assert.Contains("STUB-MGCONNECT: 3.0.0", result.Output);
         Assert.DoesNotContain("INFO: Loaded Microsoft.Graph", result.Output);
+    }
+
+    [Fact]
+    public async Task IdentityReadBeforeConnectDoesNotAutoLoadUserScopeGraphModule()
+    {
+        // Simulates switch_profile / tenant_identity running before check_modules on a machine
+        // that has a user-scope Microsoft.Graph.Authentication on PSModulePath.
+        WriteGraphModule(UserRoot, "Microsoft.Graph.Authentication", "9.9.9");
+        SetSearchPath();
+        using var service = new PowerShellContextService(new TestLoggingService());
+
+        var read = await Run(service, TenantIdentity.GetReadCommand());
+        Assert.Contains("SUCCESS: Connection identity retrieved", read.Output);
+        var identity = TenantIdentity.Parse(read.Output);
+        Assert.False(identity.GraphKnown);
+        Assert.False(identity.TeamsKnown);
+
+        var loaded = await Run(service, "Get-Module -Name Microsoft.Graph.Authentication | ForEach-Object { \"$($_.Version)|$($_.Path)\" }");
+        Assert.DoesNotContain(UserRoot, loaded.Output, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("9.9.9", loaded.Output, StringComparison.Ordinal);
+
+        var alreadyLoadedInProcess = AppDomain.CurrentDomain.GetAssemblies()
+            .Any(assembly => string.Equals(assembly.GetName().Name, "Microsoft.Graph.Authentication", StringComparison.OrdinalIgnoreCase));
+        if (!alreadyLoadedInProcess)
+        {
+            Assert.Equal(string.Empty, loaded.Output.Trim());
+        }
+    }
+
+    [Fact]
+    public async Task StartupSearchPathPutsBundledModulesFirstEvenWhenAlreadyLaterInPath()
+    {
+        WriteGraphModule(UserRoot, "Microsoft.Graph.Authentication", "9.9.9");
+        foreach (var module in GraphModules)
+            WriteGraphModule(BundleRoot, module, "2.41.1");
+
+        // User modules ahead of an existing duplicate of the bundled folder.
+        Environment.SetEnvironmentVariable("PSModulePath",
+            string.Join(Path.PathSeparator, UserRoot, BundleRoot, _environment["PSModulePath"]));
+
+        var prepended = BundledModuleSearchPath.PrependToProcess(AppDirectory);
+        Assert.Equal(Path.GetFullPath(BundleRoot), prepended);
+
+        using var service = new PowerShellContextService(new TestLoggingService());
+        var imported = await Run(service,
+            "$mod = Import-Module -Name Microsoft.Graph.Authentication -PassThru -ErrorAction Stop\n" +
+            "Write-Host \"LOADED: $($mod.Version) from $($mod.Path)\"");
+
+        Assert.False(imported.HadErrors, imported.Output);
+        Assert.Contains("LOADED: 2.41.1 from " + Path.Combine(BundleRoot, "Microsoft.Graph.Authentication"), imported.Output);
     }
 
     private void SetSearchPath()

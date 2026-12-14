@@ -24,6 +24,9 @@ class Program
         // These must be set at the process level before any authentication modules are loaded.
         Environment.SetEnvironmentVariable("MSAL_DISABLE_WAM", "true", EnvironmentVariableTarget.Process);
         Environment.SetEnvironmentVariable("AZURE_IDENTITY_DISABLE_WAM", "true", EnvironmentVariableTarget.Process);
+        // Ensure bundled PowerShell modules sit at index 0 of PSModulePath before any runspace opens,
+        // so commands run before check_modules cannot auto-load a conflicting user-scope module.
+        PhoneDesk.Operations.BundledModuleSearchPath.PrependToProcess();
 
         // A window started with --read-only (or PHONEDESK_READ_ONLY) only reads a tenant: the
         // source side of a migration, in its own process with its own sign-in.
@@ -54,7 +57,13 @@ class Program
         services.AddSingleton<ISessionManager, SessionManager>();
         services.AddSingleton<INavigationService, NavigationService>();
         // In a read-only window every script passes the read-only check before it reaches the host.
-        services.AddSingleton<PowerShellContextService>();
+        services.AddSingleton<PowerShellContextService>(provider =>
+        {
+            var host = new PowerShellContextService(provider.GetRequiredService<ILoggingService>());
+            // Re-ensure bundled modules sit at index 0 after PowerShell's first-runspace PSModulePath initialization.
+            PhoneDesk.Operations.BundledModuleSearchPath.PrependToProcess();
+            return host;
+        });
         services.AddSingleton<IPowerShellContextService>(provider => mode.ReadOnly
             ? new ReadOnlyPowerShellContextService(
                 provider.GetRequiredService<PowerShellContextService>(), provider.GetRequiredService<ILoggingService>())

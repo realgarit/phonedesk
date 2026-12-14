@@ -19,7 +19,13 @@ internal static class ServiceRegistration
         services.AddSingleton<ILoggingService, StderrLoggingService>();
         services.AddSingleton<ISessionManager, SessionManager>();
         services.AddSingleton(provider => new TenantAccessMode(provider.GetRequiredService<McpEnvironment>().ReadOnly));
-        services.AddSingleton<PowerShellContextService>();
+        services.AddSingleton<PowerShellContextService>(provider =>
+        {
+            var host = new PowerShellContextService(provider.GetRequiredService<ILoggingService>());
+            // Re-ensure bundled modules sit at index 0 after PowerShell's first-runspace PSModulePath initialization.
+            BundledModuleSearchPath.PrependToProcess();
+            return host;
+        });
         services.AddSingleton(provider => HostFor(
             provider.GetRequiredService<TenantAccessMode>(),
             provider.GetRequiredService<PowerShellContextService>(),

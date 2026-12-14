@@ -50,8 +50,16 @@ public sealed class ProcessWideSignInTests
                 null, null, token);
             Assert.True(signedIn.Output.Contains("SUCCESS: signed in", StringComparison.Ordinal), Describe(signedIn));
 
-            // The session of the profile Fabrikam never signed in, and finds the sign-ins of Contoso.
+            // The session of the profile Fabrikam never signed in, and finds the sign-ins of Contoso
+            // through TenantIdentity.GetReadCommand() without importing any module manually first.
             service.UseSession("fabrikam");
+            var identityRead = await service.ExecuteCommandWithDetailsAsync(
+                PhoneDesk.Operations.TenantIdentity.GetReadCommand(), null, null, token);
+            Assert.Contains("SUCCESS: Connection identity retrieved", identityRead.Output);
+            var parsedIdentity = PhoneDesk.Operations.TenantIdentity.Parse(identityRead.Output);
+            Assert.Equal(TenantOfContoso, parsedIdentity.GraphTenantId);
+            Assert.Equal("admin@contoso.example", parsedIdentity.GraphAccount);
+
             var found = await service.ExecuteCommandWithDetailsAsync(
                 import +
                 "$pdContext = Get-MgContext\n" +

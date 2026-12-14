@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.44.3](https://github.com/realgarit/phonedesk/compare/v3.44.2...v3.44.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* stop locking processes in install dir during Windows upgrade ([d245253](https://github.com/realgarit/phonedesk/commit/d245253fb64aa8c7bdc38f3c3f17e8040cea581f))
+* stop locking processes in install dir during Windows upgrade ([998d58a](https://github.com/realgarit/phonedesk/commit/998d58a3b5396bfdd57f11c53bc3fadc41256291))
+* use WMI process lookup in installer and extract smoke script ([4c3bc63](https://github.com/realgarit/phonedesk/commit/4c3bc638a505cbe65130038611af32aa7e67ed4d))
+
 ## [3.44.2](https://github.com/realgarit/phonedesk/compare/v3.44.1...v3.44.2) (2026-12-14)
 
 

@@ -8,9 +8,11 @@ using PhoneDesk.Mcp;
 // out of the protocol stream.
 Console.SetOut(Console.Error);
 
-// Same process-level switches as the desktop app: sign-in uses the system browser, not WAM.
+// Same process-level switches as the desktop app: sign-in uses the system browser, not WAM,
+// and bundled PowerShell modules sit at index 0 of PSModulePath before any runspace opens.
 Environment.SetEnvironmentVariable("MSAL_DISABLE_WAM", "true", EnvironmentVariableTarget.Process);
 Environment.SetEnvironmentVariable("AZURE_IDENTITY_DISABLE_WAM", "true", EnvironmentVariableTarget.Process);
+PhoneDesk.Operations.BundledModuleSearchPath.PrependToProcess();
 
 var builder = Host.CreateApplicationBuilder(args);
 

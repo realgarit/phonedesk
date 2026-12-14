@@ -180,17 +180,39 @@ public static class TenantIdentity
            string.Equals(expected, identity.TeamsTenantName.Trim(), StringComparison.OrdinalIgnoreCase) ||
            identity.TeamsDomains.Any(domain => string.Equals(expected, domain.Trim(), StringComparison.OrdinalIgnoreCase));
 
+    // Guard Get-CsTenant and Get-MgContext so reading connection identity never triggers PowerShell
+    // module auto-loading before a service has been loaded in this process. When another session
+    // (profile) in this process already loaded the module assembly, import that same module manifest
+    // so the current session reads the process-wide sign-in without pulling a foreign copy from
+    // PSModulePath.
     private const string ReadTemplate = """
         try {
             $pdTeamsId = ''
             $pdTeamsName = ''
             $pdDomains = @()
             try {
-                $pdTenant = Get-CsTenant -ErrorAction Stop
-                if ($pdTenant) {
-                    $pdTeamsId = [string]$pdTenant.TenantId
-                    $pdTeamsName = [string]$pdTenant.DisplayName
-                    $pdDomains = @(@($pdTenant.VerifiedDomains) | Where-Object { $_ } | ForEach-Object { if ($_.Name) { [string]$_.Name } else { [string]$_ } })
+                $pdTeamsCommand = (Get-Module -Name MicrosoftTeams) -or (Test-Path Function:\Get-CsTenant)
+                $pdTeamsAssembly = if (-not $pdTeamsCommand) {
+                    [System.AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'Microsoft.TeamsCmdlets.PowerShell.Connect' } | Select-Object -First 1
+                } else {
+                    $null
+                }
+                if ($pdTeamsCommand -or $pdTeamsAssembly) {
+                    if (-not $pdTeamsCommand -and $pdTeamsAssembly -and $pdTeamsAssembly.Location) {
+                        $pdTeamsDir = Split-Path -Path (Split-Path -Path $pdTeamsAssembly.Location -Parent) -Parent
+                        if ($pdTeamsDir) {
+                            $pdTeamsManifest = Join-Path $pdTeamsDir 'MicrosoftTeams.psd1'
+                            if (Test-Path -LiteralPath $pdTeamsManifest -PathType Leaf) {
+                                $null = Import-Module -Name $pdTeamsManifest -ErrorAction Stop
+                            }
+                        }
+                    }
+                    $pdTenant = Get-CsTenant -ErrorAction Stop
+                    if ($pdTenant) {
+                        $pdTeamsId = [string]$pdTenant.TenantId
+                        $pdTeamsName = [string]$pdTenant.DisplayName
+                        $pdDomains = @(@($pdTenant.VerifiedDomains) | Where-Object { $_ } | ForEach-Object { if ($_.Name) { [string]$_.Name } else { [string]$_ } })
+                    }
                 }
             }
             catch {
@@ -199,10 +221,27 @@ public static class TenantIdentity
             $pdGraphId = ''
             $pdGraphAccount = ''
             try {
-                $pdContext = Get-MgContext -ErrorAction Stop
-                if ($pdContext) {
-                    $pdGraphId = [string]$pdContext.TenantId
-                    $pdGraphAccount = [string]$pdContext.Account
+                $pdGraphCommand = (Get-Module -Name Microsoft.Graph.Authentication) -or (Test-Path Function:\Get-MgContext)
+                $pdGraphAssembly = if (-not $pdGraphCommand) {
+                    [System.AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'Microsoft.Graph.Authentication' } | Select-Object -First 1
+                } else {
+                    $null
+                }
+                if ($pdGraphCommand -or $pdGraphAssembly) {
+                    if (-not $pdGraphCommand -and $pdGraphAssembly -and $pdGraphAssembly.Location) {
+                        $pdGraphDir = Split-Path -Path $pdGraphAssembly.Location -Parent
+                        if ($pdGraphDir) {
+                            $pdGraphManifest = Join-Path $pdGraphDir 'Microsoft.Graph.Authentication.psd1'
+                            if (Test-Path -LiteralPath $pdGraphManifest -PathType Leaf) {
+                                $null = Import-Module -Name $pdGraphManifest -ErrorAction Stop
+                            }
+                        }
+                    }
+                    $pdContext = Get-MgContext -ErrorAction Stop
+                    if ($pdContext) {
+                        $pdGraphId = [string]$pdContext.TenantId
+                        $pdGraphAccount = [string]$pdContext.Account
+                    }
                 }
             }
             catch {

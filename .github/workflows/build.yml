@@ -557,6 +557,7 @@ jobs:
       run: |
         New-Item -ItemType Directory -Force -Path ./dist | Out-Null
         iscc /DAppVersion=0.0.0 /DPublishDir=..\..\publish\win-x64 /O.\dist installer\windows\phonedesk.iss
+        ./scripts/smoke-test-windows-installer.ps1 -InstallerPath ./dist/phonedesk-win-x64-setup.exe
 
     - name: Package smoke (Microsoft Store MSIX)
       if: matrix.runtime == 'win-x64'

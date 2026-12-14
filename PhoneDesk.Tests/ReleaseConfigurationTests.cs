@@ -146,6 +146,20 @@ public sealed class ReleaseConfigurationTests
         Assert.Null(manifest.SelectSingleNode("//f:Application[@Executable='phonedesk.exe']/f:Extensions", namespaces));
     }
 
+    [Fact]
+    public void WindowsInstaller_ClosesLockedProcessesInInstallDirectoryBeforeExtracting()
+    {
+        // Headless phonedesk-mcp.exe shares {app} with phonedesk.exe and is not closed by Restart Manager alone.
+        var root = FindRepositoryRoot();
+        var script = File.ReadAllText(Path.Combine(root, "installer", "windows", "phonedesk.iss"));
+        var updater = File.ReadAllText(Path.Combine(root, "src", "PhoneDesk.Infrastructure", "GitHubUpdateInstallerService.cs"));
+
+        Assert.Contains("CloseApplications=force", script);
+        Assert.Contains("function PrepareToInstall(", script);
+        Assert.Contains("TerminateProcessesInInstallDir(", script);
+        Assert.Contains("/FORCECLOSEAPPLICATIONS", updater);
+    }
+
     private static string FindRepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

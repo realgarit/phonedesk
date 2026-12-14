@@ -153,7 +153,7 @@ public sealed class GitHubUpdateInstallerService : IUpdateInstallerService
             using var process = Process.Start(new ProcessStartInfo
             {
                 FileName = installerPath,
-                Arguments = "/SILENT /NORESTART /CLOSEAPPLICATIONS /RESTARTAPP=1",
+                Arguments = "/SILENT /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /RESTARTAPP=1",
                 WorkingDirectory = Path.GetDirectoryName(installerPath),
                 UseShellExecute = true
             });

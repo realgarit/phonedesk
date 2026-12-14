@@ -557,42 +557,7 @@ jobs:
       run: |
         New-Item -ItemType Directory -Force -Path ./dist | Out-Null
         iscc /DAppVersion=0.0.0 /DPublishDir=..\..\publish\win-x64 /O.\dist installer\windows\phonedesk.iss
-
-        # Verify upgrading in place succeeds even while headless phonedesk-mcp.exe holds DLL locks in {app} (#339).
-        $smokeDir = Join-Path $env:RUNNER_TEMP ("phonedesk-installer-smoke-" + [guid]::NewGuid().ToString('N'))
-        $setupExe = (Resolve-Path './dist/phonedesk-win-x64-setup.exe').Path
-        try {
-          $first = Start-Process -FilePath $setupExe -ArgumentList "/VERYSILENT", "/NORESTART", "/DIR=`"$smokeDir`"" -Wait -PassThru
-          if ($first.ExitCode -ne 0) { throw "Initial silent install failed with exit code $($first.ExitCode)." }
-
-          $mcpExe = Join-Path $smokeDir 'phonedesk-mcp.exe'
-          if (-not (Test-Path -LiteralPath $mcpExe)) { throw "Expected $mcpExe after initial install." }
-
-          # Keep stdin open so phonedesk-mcp.exe stays running and locks System.Runtime.dll in {app}.
-          $psi = [System.Diagnostics.ProcessStartInfo]::new($mcpExe)
-          $psi.UseShellExecute = $false
-          $psi.RedirectStandardInput = $true
-          $psi.RedirectStandardOutput = $true
-          $psi.RedirectStandardError = $true
-          $mcpProc = [System.Diagnostics.Process]::Start($psi)
-          Start-Sleep -Seconds 2
-          if ($mcpProc.HasExited) { throw "phonedesk-mcp.exe exited unexpectedly before upgrade smoke test." }
-
-          $upgrade = Start-Process -FilePath $setupExe -ArgumentList "/VERYSILENT", "/NORESTART", "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS", "/DIR=`"$smokeDir`"" -Wait -PassThru
-          if ($upgrade.ExitCode -ne 0) { throw "In-place upgrade over running phonedesk-mcp.exe failed with exit code $($upgrade.ExitCode)." }
-          if (-not $mcpProc.WaitForExit(5000)) { throw "Running phonedesk-mcp.exe in {app} was not stopped during upgrade." }
-          Write-Host "Windows installer upgrade smoke passed: stopped locking phonedesk-mcp.exe (PID $($mcpProc.Id)) and replaced files cleanly."
-        }
-        finally {
-          if ($mcpProc -and -not $mcpProc.HasExited) { $mcpProc.Kill() }
-          if (Test-Path -LiteralPath $smokeDir) {
-            $unins = Join-Path $smokeDir 'unins000.exe'
-            if (Test-Path -LiteralPath $unins) {
-              Start-Process -FilePath $unins -ArgumentList "/VERYSILENT", "/NORESTART" -Wait | Out-Null
-            }
-            Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
-          }
-        }
+        ./scripts/smoke-test-windows-installer.ps1 -InstallerPath ./dist/phonedesk-win-x64-setup.exe
 
     - name: Package smoke (Microsoft Store MSIX)
       if: matrix.runtime == 'win-x64'

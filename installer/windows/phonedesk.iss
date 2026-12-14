@@ -68,36 +68,11 @@ Filename: "{app}\{#AppExeName}"; Flags: nowait skipifnotsilent runasoriginaluser
 
 [Code]
 const
-  TH32CS_SNAPPROCESS = $00000002;
   PROCESS_TERMINATE = $0001;
-  PROCESS_QUERY_LIMITED_INFORMATION = $1000;
   SYNCHRONIZE = $00100000;
-  INVALID_HANDLE_VALUE = $FFFFFFFF;
 
-type
-  TProcessEntry32 = record
-    dwSize: DWORD;
-    cntUsage: DWORD;
-    th32ProcessID: DWORD;
-    th32DefaultHeapID: DWORD;
-    th32ModuleID: DWORD;
-    cntThreads: DWORD;
-    th32ParentProcessID: DWORD;
-    pcPriClassBase: LongInt;
-    dwFlags: DWORD;
-    szExeFile: array[0..259] of Char;
-  end;
-
-function CreateToolhelp32Snapshot(dwFlags: DWORD; th32ProcessID: DWORD): DWORD;
-  external 'CreateToolhelp32Snapshot@kernel32.dll stdcall';
-function Process32FirstW(hSnapshot: DWORD; var lppe: TProcessEntry32): BOOL;
-  external 'Process32FirstW@kernel32.dll stdcall';
-function Process32NextW(hSnapshot: DWORD; var lppe: TProcessEntry32): BOOL;
-  external 'Process32NextW@kernel32.dll stdcall';
 function OpenProcess(dwDesiredAccess: DWORD; bInheritHandle: BOOL; dwProcessId: DWORD): DWORD;
   external 'OpenProcess@kernel32.dll stdcall';
-function QueryFullProcessImageNameW(hProcess: DWORD; dwFlags: DWORD; lpExeName: string; var lpdwSize: DWORD): BOOL;
-  external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
 function TerminateProcess(hProcess: DWORD; uExitCode: DWORD): BOOL;
   external 'TerminateProcess@kernel32.dll stdcall';
 function WaitForSingleObject(hHandle: DWORD; dwMilliseconds: DWORD): DWORD;
@@ -106,31 +81,6 @@ function CloseHandle(hObject: DWORD): BOOL;
   external 'CloseHandle@kernel32.dll stdcall';
 function GetCurrentProcessId: DWORD;
   external 'GetCurrentProcessId@kernel32.dll stdcall';
-
-function GetProcessImagePath(ProcessId: DWORD; var ImagePath: string): Boolean;
-var
-  hProcess: DWORD;
-  Buffer: string;
-  BufferLen: DWORD;
-begin
-  Result := False;
-  ImagePath := '';
-  hProcess := OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, ProcessId);
-  if hProcess = 0 then
-    Exit;
-  try
-    BufferLen := 1024;
-    SetLength(Buffer, BufferLen);
-    if QueryFullProcessImageNameW(hProcess, 0, Buffer, BufferLen) then
-    begin
-      SetLength(Buffer, BufferLen);
-      ImagePath := Buffer;
-      Result := True;
-    end;
-  finally
-    CloseHandle(hProcess);
-  end;
-end;
 
 function IsPathInInstallDir(const ImagePath, InstallDirLower: string): Boolean;
 var
@@ -141,81 +91,108 @@ begin
             (Copy(ImageLower, 1, Length(InstallDirLower)) = InstallDirLower);
 end;
 
+function StopProcessAndWait(ProcessId: DWORD; const ImagePath: string): Boolean;
+var
+  hProcess: DWORD;
+begin
+  Result := False;
+  Log(Format('Stopping process locking install directory: %s (PID %d)', [ImagePath, ProcessId]));
+  hProcess := OpenProcess(PROCESS_TERMINATE or SYNCHRONIZE, False, ProcessId);
+  if hProcess = 0 then
+    Exit;
+  try
+    if TerminateProcess(hProcess, 0) then
+    begin
+      WaitForSingleObject(hProcess, 5000);
+      Result := True;
+    end;
+  finally
+    CloseHandle(hProcess);
+  end;
+end;
+
 function HasRunningGuiProcessInInstallDir(const InstallDirLower: string; CurrentPid: DWORD): Boolean;
 var
-  hSnapshot: DWORD;
-  Pe: TProcessEntry32;
+  WbemLocator, WMI, Processes, Proc, ExecPathVar: Variant;
+  I: Integer;
+  Pid: DWORD;
   ImagePath, FileName: string;
 begin
   Result := False;
-  hSnapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if (hSnapshot = 0) or (hSnapshot = INVALID_HANDLE_VALUE) then
-    Exit;
   try
-    Pe.dwSize := SizeOf(Pe);
-    if Process32FirstW(hSnapshot, Pe) then
+    WbemLocator := CreateOleObject('WbemScripting.SWbemLocator');
+    WMI := WbemLocator.ConnectServer('.', 'root\CIMV2');
+    Processes := WMI.ExecQuery(
+      'SELECT ProcessId, ExecutablePath FROM Win32_Process ' +
+      'WHERE Name = ''phonedesk.exe'' OR Name = ''teams-phonemanager.exe''');
+    for I := 0 to Processes.Count - 1 do
     begin
-      repeat
-        if Pe.th32ProcessID <> CurrentPid then
+      Proc := Processes.ItemIndex(I);
+      Pid := Proc.ProcessId;
+      if Pid = CurrentPid then
+        Continue;
+      ExecPathVar := Proc.ExecutablePath;
+      if VarIsNull(ExecPathVar) or VarIsEmpty(ExecPathVar) then
+        Continue;
+      ImagePath := ExecPathVar;
+      if IsPathInInstallDir(ImagePath, InstallDirLower) then
+      begin
+        FileName := Lowercase(ExtractFileName(ImagePath));
+        if (FileName = 'phonedesk.exe') or (FileName = 'teams-phonemanager.exe') then
         begin
-          if GetProcessImagePath(Pe.th32ProcessID, ImagePath) and
-             IsPathInInstallDir(ImagePath, InstallDirLower) then
-          begin
-            FileName := Lowercase(ExtractFileName(ImagePath));
-            if (FileName = 'phonedesk.exe') or (FileName = 'teams-phonemanager.exe') then
-            begin
-              Result := True;
-              Break;
-            end;
-          end;
+          Result := True;
+          Exit;
         end;
-      until not Process32NextW(hSnapshot, Pe);
+      end;
     end;
-  finally
-    CloseHandle(hSnapshot);
+  except
+    // WMI unavailable; TerminateProcessesInInstallDir handles the fallback.
   end;
 end;
 
 function TerminateProcessesInInstallDir(const InstallDirLower: string; CurrentPid: DWORD): Boolean;
 var
-  hSnapshot, hProcess: DWORD;
-  Pe: TProcessEntry32;
+  WbemLocator, WMI, Processes, Proc, ExecPathVar: Variant;
+  I, ResultCode: Integer;
+  Pid: DWORD;
   ImagePath: string;
+  WmiSucceeded: Boolean;
 begin
   Result := False;
-  hSnapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if (hSnapshot = 0) or (hSnapshot = INVALID_HANDLE_VALUE) then
-    Exit;
+  WmiSucceeded := False;
   try
-    Pe.dwSize := SizeOf(Pe);
-    if Process32FirstW(hSnapshot, Pe) then
+    WbemLocator := CreateOleObject('WbemScripting.SWbemLocator');
+    WMI := WbemLocator.ConnectServer('.', 'root\CIMV2');
+    Processes := WMI.ExecQuery(
+      'SELECT ProcessId, ExecutablePath FROM Win32_Process ' +
+      'WHERE Name = ''phonedesk.exe'' OR Name = ''phonedesk-mcp.exe'' OR Name = ''teams-phonemanager.exe''');
+    WmiSucceeded := True;
+    for I := 0 to Processes.Count - 1 do
     begin
-      repeat
-        if Pe.th32ProcessID <> CurrentPid then
-        begin
-          if GetProcessImagePath(Pe.th32ProcessID, ImagePath) and
-             IsPathInInstallDir(ImagePath, InstallDirLower) then
-          begin
-            Log(Format('Stopping process locking install directory: %s (PID %d)', [ImagePath, Pe.th32ProcessID]));
-            hProcess := OpenProcess(PROCESS_TERMINATE or SYNCHRONIZE, False, Pe.th32ProcessID);
-            if hProcess <> 0 then
-            begin
-              try
-                if TerminateProcess(hProcess, 0) then
-                begin
-                  WaitForSingleObject(hProcess, 5000);
-                  Result := True;
-                end;
-              finally
-                CloseHandle(hProcess);
-              end;
-            end;
-          end;
-        end;
-      until not Process32NextW(hSnapshot, Pe);
+      Proc := Processes.ItemIndex(I);
+      Pid := Proc.ProcessId;
+      if Pid = CurrentPid then
+        Continue;
+      ExecPathVar := Proc.ExecutablePath;
+      if VarIsNull(ExecPathVar) or VarIsEmpty(ExecPathVar) then
+        Continue;
+      ImagePath := ExecPathVar;
+      if IsPathInInstallDir(ImagePath, InstallDirLower) then
+      begin
+        if StopProcessAndWait(Pid, ImagePath) then
+          Result := True;
+      end;
     end;
-  finally
-    CloseHandle(hSnapshot);
+  except
+    Log('WMI process enumeration failed: ' + GetExceptionMessage);
+  end;
+
+  if not WmiSucceeded then
+  begin
+    if Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM phonedesk-mcp.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+      Result := True;
+    if Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM phonedesk.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+      Result := True;
   end;
 end;
 

@@ -28,8 +28,8 @@
       then come from the .NET 10 runtime, as in the app) and DependencyInjection matches the app.
       ReleaseConfigurationTests and the packaging step check this.
     -->
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
   </ItemGroup>
 

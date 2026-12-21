@@ -25,7 +25,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.6.11" />
-    <PackageReference Include="System.IO.Packaging" Version="11.0.0" />
+    <PackageReference Include="System.IO.Packaging" Version="11.0.1" />
     <PackageReference Include="System.Management.Automation" Version="7.6.11" />
     <PackageReference Include="Microsoft.Identity.Client" Version="4.93.0" />
     <!-- Draws the call-flow pictures of the report. The same version Avalonia ships with the
@@ -33,7 +33,7 @@
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="2.88.9" />
     <!-- Transitive dependency override to resolve a known vulnerability pulled via PowerShell.SDK -->
-    <PackageReference Include="System.Security.Cryptography.Xml" Version="11.0.0" />
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="11.0.1" />
   </ItemGroup>
 
 </Project>

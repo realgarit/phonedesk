@@ -196,7 +196,12 @@ public partial class HealthCheckViewModel : ViewModelBase, IDisposable
             return;
         }
         var suppressed = _preferences.SuppressedFindingIds.ToHashSet(StringComparer.Ordinal);
-        suppressed.Remove(item.Finding.FindingId);
+        // Restoring a finding also drops the older ID that hid it.
+        foreach (var id in TenantHealthRuleCatalog.SuppressionIds(item.Finding.FindingId))
+        {
+            suppressed.Remove(id);
+        }
+
         SavePreferences(_preferences with { SuppressedFindingIds = suppressed });
     }
 
@@ -289,9 +294,9 @@ public partial class HealthCheckViewModel : ViewModelBase, IDisposable
             _lastContext.TenantId,
             LastRunUtc ?? DateTimeOffset.UtcNow,
             _evaluatedFindings
-                .Where(finding => !_preferences.SuppressedFindingIds.Contains(finding.FindingId))
+                .Where(finding => !TenantHealthRuleCatalog.IsSuppressed(finding, _preferences.SuppressedFindingIds))
                 .ToArray(),
-            _evaluatedFindings.Count(finding => _preferences.SuppressedFindingIds.Contains(finding.FindingId)),
+            _evaluatedFindings.Count(finding => TenantHealthRuleCatalog.IsSuppressed(finding, _preferences.SuppressedFindingIds)),
             TenantHealthRuleCatalog.Rules.Count - enabledRuleIds.Count));
         StatusMessage = GetText(
             UiTextKey.HealthCheckCompletedStatus,
@@ -307,11 +312,11 @@ public partial class HealthCheckViewModel : ViewModelBase, IDisposable
     {
         ActiveFindings = new ObservableCollection<HealthFindingDisplayItem>(
             _evaluatedFindings
-                .Where(finding => !_preferences.SuppressedFindingIds.Contains(finding.FindingId))
+                .Where(finding => !TenantHealthRuleCatalog.IsSuppressed(finding, _preferences.SuppressedFindingIds))
                 .Select(CreateDisplay));
         SuppressedFindings = new ObservableCollection<HealthFindingDisplayItem>(
             _evaluatedFindings
-                .Where(finding => _preferences.SuppressedFindingIds.Contains(finding.FindingId))
+                .Where(finding => TenantHealthRuleCatalog.IsSuppressed(finding, _preferences.SuppressedFindingIds))
                 .Select(CreateDisplay));
         if (SuppressedFindings.Count == 0)
         {

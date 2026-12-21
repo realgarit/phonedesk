@@ -27,7 +27,10 @@ public static class SimulatedTenant
         ["greetingText"] = "Guten Tag, Contoso's Hotline",
         ["allowOptOut"] = "false",
         ["timeoutAction"] = "Forward",
-        ["timeoutTarget"] = "support@contoso.com"
+        ["timeoutTarget"] = "support@contoso.com",
+        ["overflowAction"] = "Forward",
+        ["overflowTarget"] = "+41 44 555 01 00",
+        ["overflowPrompt"] = "Sie werden mit dem Pikett verbunden."
     };
 
     /// <summary>The change to the auto attendant that both heads make.</summary>
@@ -42,7 +45,7 @@ public static class SimulatedTenant
     /// Each head's test compares its own result with this one text.
     /// </summary>
     public const string ExpectedState =
-        "CallQueue.agentAlertTime=45; CallQueue.agentGroups=dddddddd-1111-2222-3333-444444444444; CallQueue.allowOptOut=false; CallQueue.conferenceMode=true; CallQueue.greetingText=Guten Tag, Contoso's Hotline; CallQueue.language=de-DE; CallQueue.overflowAction=DisconnectWithBusy; CallQueue.overflowTarget=; CallQueue.overflowThreshold=50; CallQueue.presenceBasedRouting=false; CallQueue.routingMethod=Serial; CallQueue.timeoutAction=Forward; CallQueue.timeoutTarget=cccccccc-1111-2222-3333-444444444444; CallQueue.timeoutThreshold=1200; " +
+        "CallQueue.agentAlertTime=45; CallQueue.agentGroups=dddddddd-1111-2222-3333-444444444444; CallQueue.allowOptOut=false; CallQueue.conferenceMode=true; CallQueue.greetingText=Guten Tag, Contoso's Hotline; CallQueue.language=de-DE; CallQueue.overflowAction=Forward; CallQueue.overflowPrompt=Sie werden mit dem Pikett verbunden.; CallQueue.overflowTarget=tel:+41445550100; CallQueue.overflowThreshold=50; CallQueue.presenceBasedRouting=false; CallQueue.routingMethod=Serial; CallQueue.timeoutAction=Forward; CallQueue.timeoutPrompt=; CallQueue.timeoutTarget=cccccccc-1111-2222-3333-444444444444; CallQueue.timeoutThreshold=1200; " +
         "AutoAttendant.afterHoursAction=Disconnect; AutoAttendant.afterHoursGreetingText=Geschlossen.; AutoAttendant.afterHoursTarget=; AutoAttendant.businessHours=Mon 08:00-17:00; Tue closed; Wed closed; Thu closed; Fri closed; Sat closed; Sun closed; AutoAttendant.greetingText=Willkommen; AutoAttendant.language=de-DE; AutoAttendant.timeZone=W. Europe Standard Time";
 
     /// <summary>Fails with the whole state text when the tenant does not hold <see cref="ExpectedState"/>.</summary>
@@ -404,18 +407,35 @@ public static class SimulatedTenant
             if ($Identity -eq $global:pdFakeQueue.Identity -or $NameFilter -eq 'Support CQ') { return $global:pdFakeQueue }
             if ($NameFilter -eq 'Twin CQ') { return @([pscustomobject]@{ Name = 'Twin CQ'; Identity = '1' }, [pscustomobject]@{ Name = 'Twin CQ'; Identity = '2' }) }
         }
-        function Set-CsCallQueue { [CmdletBinding()] param($Identity, $RoutingMethod, $AgentAlertTime, $LanguageId, $WelcomeTextToSpeechPrompt, $AllowOptOut, $PresenceBasedRouting, $ConferenceMode, $DistributionLists, $OverflowThreshold, $OverflowAction, $OverflowActionTarget, $TimeoutThreshold, $TimeoutAction, $TimeoutActionTarget)
+        function Set-CsCallQueue { [CmdletBinding()] param($Identity, $RoutingMethod, $AgentAlertTime, $LanguageId, $WelcomeTextToSpeechPrompt, $AllowOptOut, $PresenceBasedRouting, $ConferenceMode, $DistributionLists, $OverflowThreshold, $OverflowAction, $OverflowActionTarget, $TimeoutThreshold, $TimeoutAction, $TimeoutActionTarget,
+                $OverflowDisconnectTextToSpeechPrompt, $OverflowRedirectPersonTextToSpeechPrompt, $OverflowRedirectVoiceAppTextToSpeechPrompt, $OverflowRedirectPhoneNumberTextToSpeechPrompt, $OverflowRedirectVoicemailTextToSpeechPrompt, $OverflowSharedVoicemailTextToSpeechPrompt,
+                $TimeoutDisconnectTextToSpeechPrompt, $TimeoutRedirectPersonTextToSpeechPrompt, $TimeoutRedirectVoiceAppTextToSpeechPrompt, $TimeoutRedirectPhoneNumberTextToSpeechPrompt, $TimeoutRedirectVoicemailTextToSpeechPrompt, $TimeoutSharedVoicemailTextToSpeechPrompt)
             if ($PSBoundParameters.ContainsKey('AgentAlertTime') -and $AgentAlertTime -eq 99) { throw 'The agent alert time 99 is not accepted.' }
+            # Like Teams: a shared voicemail without any announcement is refused.
+            foreach ($pdExit in @('Overflow', 'Timeout')) {
+                if ($PSBoundParameters["${pdExit}Action"] -eq 'SharedVoicemail' -and -not $PSBoundParameters["${pdExit}SharedVoicemailTextToSpeechPrompt"] -and -not $global:pdFakeQueue."${pdExit}SharedVoicemailTextToSpeechPrompt" -and -not $global:pdFakeQueue."${pdExit}SharedVoicemailAudioFilePrompt") {
+                    throw "$pdExit shared voicemail needs a greeting."
+                }
+            }
+            $global:pdFakeQueueCalls += , @($PSBoundParameters.Keys | Where-Object { $_ -notin @('Identity', 'WarningAction', 'ErrorAction') } | Sort-Object)
             foreach ($pdKey in @($PSBoundParameters.Keys)) {
                 if ($pdKey -in @('Identity', 'WarningAction', 'ErrorAction')) { continue }
                 $pdNew = $PSBoundParameters[$pdKey]
-                if ($pdKey -like '*ActionTarget') { $pdNew = [pscustomobject]@{ Id = [string]$pdNew } }
-                $global:pdFakeQueue.$pdKey = $pdNew
+                if ($pdKey -like '*ActionTarget') {
+                    $pdText = [string]$pdNew
+                    $pdType = if ($pdText -match '^tel:') { 'Phone' } elseif ($pdText -eq 'cccccccc-1111-2222-3333-444444444444') { 'ApplicationEndpoint' } elseif ($pdText -eq 'dddddddd-1111-2222-3333-444444444444') { 'Group' } else { 'User' }
+                    $pdNew = [pscustomobject]@{ Id = $pdText; Type = $pdType }
+                }
+                $global:pdFakeQueue | Add-Member -NotePropertyName $pdKey -NotePropertyValue $pdNew -Force
             }
         }
+        $global:pdFakeQueueCalls = @()
         function Get-CsOnlineUser { [CmdletBinding()] param($Identity)
             if ($Identity -in @('support@contoso.com', 'cccccccc-1111-2222-3333-444444444444')) {
                 return [pscustomobject]@{ Identity = 'cccccccc-1111-2222-3333-444444444444'; UserPrincipalName = 'support@contoso.com'; AccountType = 'ResourceAccount' }
+            }
+            if ($Identity -in @('anna@contoso.com', 'eeeeeeee-1111-2222-3333-444444444444')) {
+                return [pscustomobject]@{ Identity = 'eeeeeeee-1111-2222-3333-444444444444'; UserPrincipalName = 'anna@contoso.com'; AccountType = 'User' }
             }
             throw "The account '$Identity' was not found."
         }

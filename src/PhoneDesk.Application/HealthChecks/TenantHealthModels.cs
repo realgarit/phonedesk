@@ -16,9 +16,35 @@ public sealed record ResourceAccountHealthState(
     bool HasResourceAccountLicense,
     string UsageLocation);
 
+/// <summary>How the default call flow of an auto attendant answers a call.</summary>
+public enum AutoAttendantDefaultRouting
+{
+    /// <summary>Not read, or none of the others.</summary>
+    Other = 0,
+
+    /// <summary>One automatic option that transfers every call to a person.</summary>
+    TransferToPerson,
+
+    /// <summary>One automatic option that transfers every call to an external phone number.</summary>
+    TransferToPhone,
+
+    /// <summary>One automatic option that transfers every call to a call queue or auto attendant.</summary>
+    TransferToVoiceApp,
+
+    /// <summary>One automatic option that transfers every call to another kind of target.</summary>
+    TransferOther,
+
+    /// <summary>One automatic option that ends the call.</summary>
+    Disconnect,
+
+    /// <summary>A menu with keys.</summary>
+    Menu,
+}
+
 public sealed record AutoAttendantHealthState(
     string Identity,
-    bool HasAfterHoursHandling);
+    bool HasAfterHoursHandling,
+    AutoAttendantDefaultRouting DefaultRouting = AutoAttendantDefaultRouting.Other);
 
 public sealed record UnassignedServiceNumberHealthState(
     string TelephoneNumber,

@@ -314,6 +314,8 @@ namespace PhoneDesk.Tests
             new("EditSettings", true, "edit-settings-empty-de.png", "editsettings-empty-de"),
             new("EditSettings", true, "edit-settings-queue-en.png", "editsettings-queue-en"),
             new("EditSettings", true, "edit-settings-queue-de.png", "editsettings-queue-de"),
+            new("EditSettings", true, "edit-settings-queue-announcement-en.png", "editsettings-announce-en"),
+            new("EditSettings", true, "edit-settings-queue-announcement-de.png", "editsettings-announce-de"),
             new("EditSettings", true, "edit-settings-attendant-en.png", "editsettings-attendant-en"),
             new("EditSettings", true, "edit-settings-attendant-de.png", "editsettings-attendant-de"),
             new("SetupRuns", true, "setup-runs-empty-en.png", "setupruns-empty-en"),
@@ -1448,6 +1450,38 @@ namespace PhoneDesk.Tests
                         {
                             ["routingMethod"] = "LongestIdle", ["agentAlertTime"] = "20", ["timeoutAction"] = "Forward",
                             ["timeoutTarget"] = "racq-contoso-support@contoso.onmicrosoft.com"
+                        });
+                    break;
+
+                case EditSettingsViewModel editSettings when scenario.StartsWith("editsettings-announce", StringComparison.Ordinal):
+                    // An on-call queue: overflow to an external number with a long announcement, the
+                    // timeout announcement an audio file, and a new number being checked.
+                    editSettings.ObjectName = "cq-contoso-pikett";
+                    editSettings.ShowForDisplay(
+                        new PhoneDesk.Operations.EditObjectState
+                        {
+                            Kind = PhoneDesk.Operations.EditObjectKind.CallQueue,
+                            Id = "6f1c2a9e-0d4b-4c35-9a51-2b7e0c8d1f43",
+                            Name = "cq-contoso-pikett",
+                            Values = new Dictionary<string, string>
+                            {
+                                ["routingMethod"] = "Attendant", ["agentAlertTime"] = "15", ["language"] = "de-DE",
+                                ["greetingText"] = "", ["allowOptOut"] = "true",
+                                ["presenceBasedRouting"] = "false", ["conferenceMode"] = "true", ["agentGroups"] = "2b7e0c8d-9a51-4c35-0d4b-6f1c2a9e1f43",
+                                ["overflowThreshold"] = "0", ["overflowAction"] = "Forward", ["overflowTarget"] = "tel:+41445550100",
+                                ["overflowPrompt"] = "Alle Mitarbeitenden sind besetzt. Sie werden jetzt mit dem Pikettdienst verbunden. Bitte bleiben Sie am Apparat, die Verbindung kann einen Moment dauern.",
+                                ["timeoutThreshold"] = "15", ["timeoutAction"] = "Forward", ["timeoutTarget"] = "tel:+41445550100"
+                            },
+                            Locked = new Dictionary<string, string>
+                            {
+                                ["timeoutPrompt"] = "The announcement is an audio file. Replace it in the Teams admin center."
+                            },
+                            Scope = new Dictionary<string, string> { ["overflowTargetType"] = "Phone", ["timeoutTargetType"] = "Phone" }
+                        },
+                        new Dictionary<string, string?>
+                        {
+                            ["overflowTarget"] = "+41 44 555 01 99", ["timeoutTarget"] = "+41 44 555 01 99",
+                            ["overflowPrompt"] = "Alle Mitarbeitenden sind besetzt. Sie werden jetzt mit dem Pikettdienst verbunden."
                         });
                     break;
 

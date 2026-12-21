@@ -207,16 +207,33 @@ with their current values, allowed values and ranges. `edit_call_queue` and `edi
 take a map of setting to new value:
 
 - Call queue: routing method, agent alert time, language, greeting text, opt-out, presence-based
-  routing, conference mode, agent groups, and the overflow and timeout thresholds, actions and targets.
+  routing, conference mode, agent groups, and the overflow and timeout thresholds, actions,
+  announcements (`overflowPrompt`, `timeoutPrompt`) and targets.
 - Auto attendant: language, time zone, greeting text and action with target in opening hours, the
   opening hours (`Mon 08:00-12:00,13:00-17:00; Sat closed`), and greeting text and action after hours.
+
+A target can be an external phone number in international form (`+41 44 123 45 67`, `0041…` or
+`tel:+41…`). It is saved as Teams keeps it, `tel:+41441234567`: for a call queue with `Forward`, for an
+auto attendant as an `ExternalPstn` transfer. A number with `Voicemail` or `SharedVoicemail` is refused.
+The call then leaves through the resource account of the queue or auto attendant, which needs a way to the
+phone network (a Calling Plan or Operator Connect number, or a voice routing policy for Direct Routing).
+Nothing checks that; the plan warns, and a test call shows it.
+
+The announcement of a queue exit is what callers hear before the overflow or timeout action. Teams keeps
+one text per action and kind of target (hang up, forward to a person, to a call queue or auto attendant,
+to a phone number, to voicemail, to a shared voicemail). The settings show the one of the current action.
+When the action or the kind of target changes, the plan compares the given text with the one Teams keeps
+for the new one and lists the change, so nothing is written that the plan did not show; a forward to a
+sign-in name that is not the current target is a person or a voice app only when the script looks it up,
+and the plan says so. An announcement is sent only when it is a listed change, so an audio announcement
+is never cleared. `SharedVoicemail` needs an announcement.
 
 Only a setting that differs from the tenant is sent. The first call returns each change with its
 old and new value; the second call with the `planId` saves them, one setting at a time, and a
 setting that fails does not stop the others. The object is read again before the save (a changed
 object refuses the plan) and after it, and the result says for each setting whether it was saved
-and whether the tenant shows it. Not changed by these tools: a menu with keys, a greeting that is
-an audio file, and holidays (use the holiday tools). The opening hours are in a schedule; when it
+and whether the tenant shows it. Not changed by these tools: a menu with keys, a greeting or an
+announcement that is an audio file, and holidays (use the holiday tools). The opening hours are in a schedule; when it
 is shared, the new hours apply to every auto attendant that uses it, and the tools say so.
 
 The desktop app has the same on the **Edit Settings** page, and an **Edit** button on the call
@@ -685,6 +702,14 @@ health rule "call queue without agents" counts the same agents: a queue with use
 reported, also when Teams has not listed them yet. The documentation part of a backup,
 `tenant_details` and the tenant report still count only the agents Teams lists (their script is
 unchanged), so right after a queue is created they can show fewer agents than `list_call_queues`.
+
+The health rule "auto attendants without after-hours handling" looks at how such an auto attendant
+answers. One that transfers every call to a person or an external number around the clock is the usual
+on-call (Pikett) flow: it is reported as a note (`…:around-the-clock:<id>`, Information) to confirm and
+suppress, not as a warning. One that transfers every call to a call queue or auto attendant stays a
+warning (`…:missing:<id>`), and its text says that it transfers around the clock and when to suppress it.
+A suppression of the warning that an older version reported for an auto attendant also hides its note,
+and restoring the note drops both. The desktop Health Check page uses the same rules.
 
 The scripts write each object as one line of fields separated by `|`, and a name can hold a `|` too
 ("Support | Zurich"). A snapshot and the list tools find where a name ends from the other fields

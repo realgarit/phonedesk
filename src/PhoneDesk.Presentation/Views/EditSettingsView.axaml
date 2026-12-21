@@ -23,11 +23,11 @@
                     </Grid>
 
                     <WrapPanel Orientation="Horizontal" IsEnabled="{Binding !IsBusy}">
-                        <ComboBox SelectedIndex="{Binding KindIndex}" Width="230" Margin="0,0,12,8" VerticalAlignment="Center">
+                        <ComboBox SelectedIndex="{Binding KindIndex}" Width="200" Margin="0,0,12,8" VerticalAlignment="Center">
                             <ComboBoxItem Content="{loc:Translate Key=EditSettingsKindCallQueue}"/>
                             <ComboBoxItem Content="{loc:Translate Key=EditSettingsKindAutoAttendant}"/>
                         </ComboBox>
-                        <TextBox Text="{Binding ObjectName}" Width="250" Margin="0,0,12,8"
+                        <TextBox Text="{Binding ObjectName}" Width="220" Margin="0,0,12,8"
                                  Watermark="{loc:Translate Key=EditSettingsNameWatermark}"/>
                         <Button Command="{Binding LoadCommand}" Classes="accent IconText" Margin="0,0,12,8">
                             <StackPanel Orientation="Horizontal">
@@ -100,7 +100,7 @@
                             </ScrollViewer>
                         </Grid>
                     </Border>
-                    <Border Grid.Row="1" Classes="sunken" Padding="16" IsVisible="{Binding HasSummary}" MaxHeight="160">
+                    <Border Grid.Row="1" Classes="sunken" Padding="16" IsVisible="{Binding HasSummary}" MaxHeight="130">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <SelectableTextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontSize="13"/>
                         </ScrollViewer>

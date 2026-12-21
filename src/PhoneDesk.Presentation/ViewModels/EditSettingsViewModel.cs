@@ -316,7 +316,16 @@ namespace PhoneDesk.ViewModels
                     }));
             }
 
-            lines.AddRange(assessment.Warnings);
+            foreach (var warning in assessment.WarningDetails)
+            {
+                lines.Add(warning.Code switch
+                {
+                    "sharedSchedule" => GetText(UiTextKey.EditSettingsWarningSharedSchedule, warning.Message),
+                    "phoneNetwork" => GetText(UiTextKey.EditSettingsWarningPhoneNetwork, warning.Message),
+                    "promptKindAtRun" => GetText(UiTextKey.EditSettingsWarningPromptKindAtRun, warning.Message),
+                    _ => warning.Message
+                });
+            }
             if (assessment.Changes.Count == 0 && assessment.Blockers.Count == 0)
             {
                 lines.Add(GetText(UiTextKey.EditSettingsNoChanges, "Nothing differs from the tenant. There is nothing to save."));

@@ -61,6 +61,34 @@ public sealed class TenantHealthEvaluationServiceTests
             finding.DestinationPage is null);
     }
 
+    [Theory]
+    [InlineData(AutoAttendantDefaultRouting.TransferToPhone, TenantHealthSeverity.Information, "around-the-clock")]
+    [InlineData(AutoAttendantDefaultRouting.TransferToPerson, TenantHealthSeverity.Information, "around-the-clock")]
+    [InlineData(AutoAttendantDefaultRouting.TransferToVoiceApp, TenantHealthSeverity.Warning, "missing")]
+    [InlineData(AutoAttendantDefaultRouting.Menu, TenantHealthSeverity.Warning, "missing")]
+    [InlineData(AutoAttendantDefaultRouting.Other, TenantHealthSeverity.Warning, "missing")]
+    public void AutoAttendantWithoutAfterHours_IsOnlyANoteWhenItTransfersAroundTheClock(
+        AutoAttendantDefaultRouting routing, TenantHealthSeverity severity, string variant)
+    {
+        // An on-call (Pikett) flow answers every call with one transfer and has no after-hours
+        // handling on purpose. The operator confirms it; it is not a warning.
+        var context = CreateContext();
+        context = context with
+        {
+            Enrichment = context.Enrichment with { AutoAttendants = new[] { new AutoAttendantHealthState("aa-no-hours", false, routing) } }
+        };
+
+        var finding = Assert.Single(
+            _service.Evaluate(context, new HashSet<string>(StringComparer.Ordinal) { TenantHealthRuleCatalog.AutoAttendantWithoutAfterHours }));
+
+        Assert.Equal(severity, finding.Severity);
+        Assert.Equal($"{TenantHealthRuleCatalog.AutoAttendantWithoutAfterHours}:{variant}:aa-no-hours", finding.FindingId);
+
+        // A warning the operator suppressed before it became a note stays hidden.
+        var oldSuppression = new HashSet<string>(StringComparer.Ordinal) { $"{TenantHealthRuleCatalog.AutoAttendantWithoutAfterHours}:missing:aa-no-hours" };
+        Assert.True(TenantHealthRuleCatalog.IsSuppressed(finding, oldSuppression));
+    }
+
     [Fact]
     public void DisabledRulesAreNotEvaluatedAndFindingIdsAreStable()
     {

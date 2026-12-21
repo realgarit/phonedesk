@@ -1,3 +1,4 @@
+using PhoneDesk.HealthChecks;
 using PhoneDesk.Services;
 
 namespace PhoneDesk.Tests;
@@ -30,6 +31,21 @@ public sealed class TenantHealthEnrichmentParserTests
                 "HEALTH_RA_END",
                 "HEALTH_RA: ra-1|True|CH\nHEALTH_RA_END",
                 StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void ParseReadsTheDefaultRoutingOfAnAutoAttendant()
+    {
+        var withRouting = _parser.Parse(CompleteOutput.Replace("aa-1|True", "aa-1|False|TransferToPhone", StringComparison.Ordinal));
+        Assert.Equal(AutoAttendantDefaultRouting.TransferToPhone, Assert.Single(withRouting.AutoAttendants).DefaultRouting);
+
+        // A row of an older query has no routing field.
+        Assert.Equal(AutoAttendantDefaultRouting.Other, Assert.Single(_parser.Parse(CompleteOutput).AutoAttendants).DefaultRouting);
+
+        Assert.Throws<InvalidDataException>(() =>
+            _parser.Parse(CompleteOutput.Replace("aa-1|True", "aa-1|True|Sometimes", StringComparison.Ordinal)));
+        Assert.Throws<InvalidDataException>(() =>
+            _parser.Parse(CompleteOutput.Replace("aa-1|True", "aa-1|True|TransferToPhone|x", StringComparison.Ordinal)));
     }
 
     internal const string CompleteOutput =

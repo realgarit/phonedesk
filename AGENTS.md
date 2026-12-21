@@ -106,5 +106,3 @@ Every feature and every fix goes into both heads in the same change: the desktop
   Minor/patch updates are grouped, majors stay separate, and merging remains review-driven.
   Routine versions have a seven-day cooldown; security updates are not delayed.
 - 2026-07-21 — **Rebranded to PhoneDesk** (Store name "PhoneDesk") after MS Store cert failure 10.1.1.1 (name led with "Teams" trademark). Repo is now `realgarit/phonedesk` (git/release URLs redirect; GitHub Pages URLs did NOT — Store package URL updated). FROZEN despite rebrand: macOS bundle id `ch.realgar.teams-phonemanager`, signing identity `Teams Phone Manager Self-Signed` (cert CN), Inno `AppId` GUID, ScriptBuilders output. **Legacy updater bridge**: pre-rebrand in-app updaters only accept a release asset named exactly `teams-phonemanager-win-x64-setup.exe` — CI attaches the installer under both names + both SHA256SUMS entries; keep until old installs are negligible.
-
-<!-- Any agent: append short dated notes here (YYYY-MM-DD — note). Prune notes when stale or once folded into the sections above. -->

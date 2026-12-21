@@ -77,6 +77,52 @@ public sealed class CallerIdTests
     }
 
     [Fact]
+    public void GroupChange_GivesTheOldAssignmentBackWhenTheNewOneFails()
+    {
+        var state = CallerIdPolicies.Parse(Run(CallerIdPolicies.GetReadCommand(CallerIdPolicies.Group, SimulatedTenant.GroupId)));
+        var plan = CallerIdPolicies.Assess(state, "Anonym");
+        Assert.Contains(plan.Warnings, warning => warning.Code == "groupGap" && warning.Policy == "Hotline");
+        var add = plan.Steps.Single(step => step.Action == CallerIdPolicies.AddGroup);
+        Assert.Equal(("Hotline", 1), (add.RestorePolicy, add.RestoreRank));
+
+        // Teams refuses the new policy only (throttling, a policy removed in between).
+        const string RefuseAnonym = "$global:pdRefuse = 'Anonym'; Rename-Item Function:New-CsGroupPolicyAssignment pdNewGroupAssignment; "
+            + "function New-CsGroupPolicyAssignment { [CmdletBinding()] param($GroupId, $PolicyType, $PolicyName, $Rank) "
+            + "if ($PolicyName -eq $global:pdRefuse) { throw 'The request was throttled.' }; pdNewGroupAssignment -GroupId $GroupId -PolicyType $PolicyType -PolicyName $PolicyName -Rank $Rank }";
+        var output = Run(RefuseAnonym, CallerIdPolicies.GetApplyCommand(plan), CallerIdPolicies.GetReadCommand(CallerIdPolicies.Group, SimulatedTenant.GroupId));
+        var outcome = CallerIdPolicies.ParseOutcome(plan, output).Single(item => item.Step.Action == CallerIdPolicies.AddGroup);
+        Assert.False(outcome.Done);
+        Assert.True(outcome.Restored);
+        var after = CallerIdPolicies.Parse(output);
+        Assert.Contains(after.GroupAssignments, item => item.GroupId == SimulatedTenant.GroupId && item.PolicyName == "Hotline" && item.Rank == 1);
+
+        // When the old one cannot be given back either, the outcome says so.
+        var none = Run(RefuseAnonym.Replace("$PolicyName -eq $global:pdRefuse", "$true", StringComparison.Ordinal), CallerIdPolicies.GetApplyCommand(plan));
+        Assert.False(CallerIdPolicies.ParseOutcome(plan, none).Single(item => item.Step.Action == CallerIdPolicies.AddGroup).Restored);
+    }
+
+    [Fact]
+    public void RankChange_IsConfirmedOnlyByTheNewRank()
+    {
+        var state = CallerIdPolicies.Parse(Run(CallerIdPolicies.GetReadCommand(CallerIdPolicies.Group, SimulatedTenant.GroupId)));
+        var plan = CallerIdPolicies.Assess(state, "Hotline", 2);
+        Assert.Equal(new[] { "removeGroup", "addGroup" }, plan.Steps.Select(step => step.Action));
+        // A read that still shows the old rank does not confirm the change.
+        Assert.NotNull(CallerIdPolicies.NotAsWanted(plan, state));
+    }
+
+    [Fact]
+    public void Global_ForAUserInAGroupWithAPolicy_SaysTheGroupPolicyApplies()
+    {
+        var anna = CallerIdPolicies.Parse(Run(
+            "$global:pdClidDirect['eeeeeeee-1111-2222-3333-444444444444'] = 'Anonym'",
+            CallerIdPolicies.GetReadCommand(CallerIdPolicies.User, "anna@contoso.com")));
+        var plan = CallerIdPolicies.Assess(anna, "Global");
+        Assert.Equal(new[] { CallerIdPolicies.GrantUser }, plan.Steps.Select(step => step.Action));
+        Assert.Contains(plan.Warnings, warning => warning.Code == "groupPolicyApplies" && warning.Policy == "Hotline");
+    }
+
+    [Fact]
     public void Plan_RefusesWhatTeamsWouldRefuseOrWouldNotDoAsMeant()
     {
         var group = CallerIdPolicies.Parse(Run(CallerIdPolicies.GetReadCommand(CallerIdPolicies.Group, SimulatedTenant.GroupId)));

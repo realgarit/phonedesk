@@ -95,8 +95,11 @@ public sealed class CallerIdState
 /// <summary>Which policy a user gets, and from where.</summary>
 public sealed record CallerIdEffective(string Policy, string Source, string GroupId, string GroupName, CallerIdPolicy? Details, string Explanation);
 
-/// <summary>One step of a change: a grant to a user, or a group assignment removed or made.</summary>
-public sealed record CallerIdStep(string Action, string TargetId, string Policy, int Rank);
+/// <summary>
+/// One step of a change: a grant to a user, or a group assignment removed or made. An add that
+/// follows a removal carries the old assignment, which the script gives back when the add fails.
+/// </summary>
+public sealed record CallerIdStep(string Action, string TargetId, string Policy, int Rank, string RestorePolicy = "", int RestoreRank = 0);
 
 public sealed class CallerIdPlan
 {
@@ -123,7 +126,8 @@ public sealed class CallerIdPlan
     public bool CanApply => Blockers.Count == 0 && Steps.Count > 0;
 }
 
-public sealed record CallerIdOutcome(CallerIdStep Step, bool Done, string Message);
+/// <summary>The result of a step. Restored: after a failed add, whether the old group assignment was given back (null when nothing was to restore).</summary>
+public sealed record CallerIdOutcome(CallerIdStep Step, bool Done, string Message, bool? Restored = null);
 
 /// <summary>
 /// Caller ID policies (CallingLineIdentity), the same in both heads: read the policies with the
@@ -377,6 +381,12 @@ public static class CallerIdPolicies
             if (blockers.Count == 0 && !string.Equals(target.DirectPolicy, wanted, StringComparison.OrdinalIgnoreCase))
             {
                 steps.Add(new(GrantUser, Guid.Parse(target.Id).ToString("D"), wanted, 0));
+                var group = target.GroupSources.OrderBy(source => source.Rank <= 0 ? int.MaxValue : source.Rank).FirstOrDefault();
+                if (wanted.Length == 0 && group is not null)
+                {
+                    warnings.Add(new("groupPolicyApplies", group.PolicyName,
+                        $"The user is in the group {Label(group)}, so Teams applies its policy '{group.PolicyName}' (rank {group.Rank}), not Global."));
+                }
             }
         }
         else
@@ -405,23 +415,30 @@ public static class CallerIdPolicies
             }
             else
             {
-                finalRank = rank ?? existing?.Rank ?? (others.Count == 0 ? 1 : others.Max(assignment => assignment.Rank) + 1);
                 var highest = others.Count + 1;
+
+                // Teams may number ranks with gaps; a default never goes past the last place.
+                finalRank = rank ?? Math.Min(existing?.Rank ?? highest, highest);
                 if (finalRank < 1 || finalRank > highest)
                 {
                     blockers.Add(new("rank", $"The rank must be from 1 to {highest}: {others.Count} other group(s) have a caller ID policy."));
                 }
 
                 if (blockers.Count == 0 && policy is not null &&
-                    !(existing is not null && string.Equals(existing.PolicyName, policy.Name, StringComparison.OrdinalIgnoreCase) && existing.Rank == finalRank))
+                    !(existing is not null && string.Equals(existing.PolicyName, policy.Name, StringComparison.OrdinalIgnoreCase) && (rank is null || existing.Rank == finalRank)))
                 {
                     var id = Guid.Parse(target.Id).ToString("D");
+                    var restoreRank = existing is null ? 0 : Math.Min(existing.Rank, highest);
                     if (existing is not null)
                     {
+                        // Teams cannot change a group assignment: the old one is removed first. Until the new
+                        // one reaches the members they fall back to another group or Global.
                         steps.Add(new(RemoveGroup, id, string.Empty, 0));
+                        warnings.Add(new("groupGap", existing.PolicyName,
+                            $"Teams cannot change a group assignment, so '{existing.PolicyName}' is removed and the new one added. Until the new one reaches the members, they get the policy of another group or Global. When the add fails, the script gives the group '{existing.PolicyName}' at rank {restoreRank} back."));
                     }
 
-                    steps.Add(new(AddGroup, id, policy.Name, finalRank));
+                    steps.Add(new(AddGroup, id, policy.Name, finalRank, existing?.PolicyName ?? string.Empty, restoreRank));
                     wanted = policy.Name;
                 }
             }
@@ -466,7 +483,10 @@ public static class CallerIdPolicies
             throw new InvalidOperationException("There is nothing to change, or the change is blocked.");
         }
 
-        var request = new { steps = plan.Steps.Select(step => new { action = step.Action, id = step.TargetId, policy = step.Policy, rank = step.Rank }).ToArray() };
+        var request = new
+        {
+            steps = plan.Steps.Select(step => new { action = step.Action, id = step.TargetId, policy = step.Policy, rank = step.Rank, restorePolicy = step.RestorePolicy, restoreRank = step.RestoreRank }).ToArray()
+        };
         return ApplyTemplate.Replace("__REQUEST__", Encode(request), StringComparison.Ordinal);
     }
 
@@ -474,12 +494,19 @@ public static class CallerIdPolicies
     {
         ArgumentNullException.ThrowIfNull(plan);
         var results = new Dictionary<int, (bool Done, string Message)>();
+        var restored = new Dictionary<int, bool>();
         int? current = null;
         foreach (var line in (output ?? string.Empty).Split('\n').Select(line => line.Trim()))
         {
             if (line.StartsWith(StepMarker, StringComparison.Ordinal))
             {
                 current = int.TryParse(line[StepMarker.Length..].Trim(), out var index) ? index : null;
+                continue;
+            }
+
+            if (current is { } restoreStep && line.StartsWith("RESTORE", StringComparison.Ordinal))
+            {
+                restored[restoreStep] = line.StartsWith("RESTORED", StringComparison.Ordinal);
                 continue;
             }
 
@@ -499,7 +526,7 @@ public static class CallerIdPolicies
         }
 
         return plan.Steps.Select((step, index) => results.TryGetValue(index, out var result)
-                ? new CallerIdOutcome(step, result.Done, result.Message)
+                ? new CallerIdOutcome(step, result.Done, result.Message, restored.TryGetValue(index, out var back) ? back : null)
                 : new CallerIdOutcome(step, false, index > 0 && results.TryGetValue(index - 1, out var before) && !before.Done
                     ? "Not run, because the step before it failed."
                     : "The script did not report a result for this step."))
@@ -526,9 +553,9 @@ public static class CallerIdPolicies
             return assignment is null ? null : $"The group still has the policy '{assignment.PolicyName}'.";
         }
 
-        return assignment is not null && string.Equals(assignment.PolicyName, plan.Policy, StringComparison.OrdinalIgnoreCase)
+        return assignment is not null && string.Equals(assignment.PolicyName, plan.Policy, StringComparison.OrdinalIgnoreCase) && (plan.Rank <= 0 || assignment.Rank == plan.Rank)
             ? null
-            : assignment is null ? "The group shows no caller ID policy." : $"The group shows the policy '{assignment.PolicyName}'.";
+            : assignment is null ? "The group shows no caller ID policy." : $"The group shows the policy '{assignment.PolicyName}' at rank {assignment.Rank}.";
     }
 
     private static string Label(CallerIdGroupAssignment assignment)
@@ -717,8 +744,22 @@ public static class CallerIdPolicies
                         Write-Host 'SUCCESS: group assignment removed'
                     }
                     'addGroup' {
-                        New-CsGroupPolicyAssignment -GroupId $pdId -PolicyType CallingLineIdentity -PolicyName $pdPolicy -Rank ([int]$pdStep.rank) -ErrorAction Stop | Out-Null
-                        Write-Host "SUCCESS: policy '$pdPolicy' given to the group at rank $([int]$pdStep.rank)"
+                        try {
+                            New-CsGroupPolicyAssignment -GroupId $pdId -PolicyType CallingLineIdentity -PolicyName $pdPolicy -Rank ([int]$pdStep.rank) -ErrorAction Stop | Out-Null
+                            Write-Host "SUCCESS: policy '$pdPolicy' given to the group at rank $([int]$pdStep.rank)"
+                        }
+                        catch {
+                            $pdError = "$_"
+                            $pdBack = [string]$pdStep.restorePolicy
+                            if ($pdBack) {
+                                try {
+                                    New-CsGroupPolicyAssignment -GroupId $pdId -PolicyType CallingLineIdentity -PolicyName $pdBack -Rank ([int]$pdStep.restoreRank) -ErrorAction Stop | Out-Null
+                                    Write-Host "RESTORED: the group has '$pdBack' at rank $([int]$pdStep.restoreRank) again"
+                                }
+                                catch { Write-Host "RESTORE FAILED: $_" }
+                            }
+                            throw $pdError
+                        }
                     }
                     default { throw "Unknown step $([string]$pdStep.action)." }
                 }

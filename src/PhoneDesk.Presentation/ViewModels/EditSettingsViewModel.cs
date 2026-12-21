@@ -279,7 +279,7 @@ namespace PhoneDesk.ViewModels
                     IsChoice = field.Type is EditFieldType.Choice or EditFieldType.Bool,
                     Choices = field.Type == EditFieldType.Bool ? new[] { "true", "false" } : field.Choices,
                     IsLocked = locked,
-                    LockReason = reason ?? string.Empty,
+                    LockReason = LockText(reason),
                     NewValue = keep is not null && keep.TryGetValue(field.Key, out var kept) && kept is not null ? kept : current
                 };
                 row.PropertyChanged += (_, _) => InvalidateCheck();
@@ -300,7 +300,7 @@ namespace PhoneDesk.ViewModels
             var lines = new List<string>();
             foreach (var blocker in assessment.Blockers)
             {
-                lines.Add(GetText(UiTextKey.EditSettingsBlockedLine, "Cannot be done: {details}", new Dictionary<string, object?> { ["details"] = blocker.Message }));
+                lines.Add(GetText(UiTextKey.EditSettingsBlockedLine, "Cannot be done: {details}", new Dictionary<string, object?> { ["details"] = BlockerText(blocker) }));
             }
 
             foreach (var change in assessment.Changes)
@@ -322,7 +322,10 @@ namespace PhoneDesk.ViewModels
                 {
                     "sharedSchedule" => GetText(UiTextKey.EditSettingsWarningSharedSchedule, warning.Message),
                     "phoneNetwork" => GetText(UiTextKey.EditSettingsWarningPhoneNetwork, warning.Message),
-                    "promptKindAtRun" => GetText(UiTextKey.EditSettingsWarningPromptKindAtRun, warning.Message),
+                    "promptKindAtRun" => GetText(UiTextKey.EditSettingsWarningPromptKindAtRun, warning.Message, FieldValues(warning.Field)),
+                    "storedPrompt" => warning.Message.Contains("audio file", StringComparison.Ordinal)
+                        ? GetText(UiTextKey.EditSettingsWarningStoredPromptAudio, warning.Message, FieldValues(warning.Field))
+                        : GetText(UiTextKey.EditSettingsWarningStoredPrompt, warning.Message, StoredValues(warning)),
                     _ => warning.Message
                 });
             }
@@ -340,6 +343,33 @@ namespace PhoneDesk.ViewModels
         }
 
         private string Suffix(string key) => (Kind == EditObjectKind.CallQueue ? "Cq" : "Aa") + char.ToUpperInvariant(key[0]) + key[1..];
+
+        private Dictionary<string, object?> FieldValues(string key)
+            => new() { ["field"] = key.Length == 0 ? string.Empty : LabelOf(key, key) };
+
+        private Dictionary<string, object?> StoredValues(EditWarning warning)
+        {
+            var values = FieldValues(warning.Field);
+            var start = warning.Message.IndexOf('"');
+            var end = warning.Message.LastIndexOf('"');
+            values["text"] = start >= 0 && end > start ? warning.Message[(start + 1)..end] : string.Empty;
+            return values;
+        }
+
+        private string BlockerText(PhoneDesk.Operations.HolidayBlocker blocker) => blocker.Code switch
+        {
+            "phoneNumber" => GetText(UiTextKey.EditSettingsBlockedPhoneNumber, blocker.Message, FieldValues(blocker.Field)),
+            "targetKind" => GetText(UiTextKey.EditSettingsBlockedTargetKind, blocker.Message, FieldValues(blocker.Field)),
+            "promptAudio" => GetText(UiTextKey.EditSettingsBlockedPromptAudio, blocker.Message, FieldValues(blocker.Field)),
+            "announcementMissing" => GetText(UiTextKey.EditSettingsBlockedAnnouncementMissing, blocker.Message, FieldValues(blocker.Field)),
+            _ => blocker.Message
+        };
+
+        private string LockText(string? reason)
+            => reason is null ? string.Empty
+                : reason == ObjectEdit.LockPromptAudio ? GetText(UiTextKey.EditSettingsLockPromptAudio, reason)
+                : reason.EndsWith(ObjectEdit.LockPromptKindUnknownEnd, StringComparison.Ordinal) ? GetText(UiTextKey.EditSettingsLockPromptKindUnknown, reason)
+                : reason;
 
         private string LabelOf(string key, string fallback)
             => Enum.TryParse<UiTextKey>("EditLabel" + Suffix(key), out var id) ? GetText(id, fallback) : fallback;

@@ -232,6 +232,12 @@ namespace PhoneDesk.ViewModels
 
         private async Task<GroupMembersState?> ReadMembersAsync(IReadOnlyList<string>? add)
         {
+            if (string.IsNullOrWhiteSpace(MembersGroup))
+            {
+                StatusMessage = MembersStatus = GetText(UiTextKey.GroupMembersGiveGroup, "Give the object ID or the exact name of the group.");
+                return null;
+            }
+
             try
             {
                 var result = await ExecutePowerShellCommandAsync(GroupMembers.GetReadCommand(MembersGroup, add), null, "ReadGroupMembers", allowThrottleRetry: true);

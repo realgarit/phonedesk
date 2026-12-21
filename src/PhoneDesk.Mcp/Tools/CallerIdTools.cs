@@ -122,7 +122,17 @@ internal sealed class CallerIdTools
             return result;
         }
 
-        result = McpJson.With(result, "stepResults", outcomes.Select(outcome => new { action = outcome.Step.Action, done = outcome.Done, message = outcome.Message }));
+        result = McpJson.With(result, "stepResults", outcomes.Select(outcome => new
+        {
+            action = outcome.Step.Action,
+            done = outcome.Done,
+            message = outcome.Message,
+            oldAssignmentRestored = outcome.Restored
+        }));
+        if (outcomes.Any(outcome => outcome.Restored == false))
+        {
+            result = McpJson.With(result, "groupHasNoPolicy", "The old group assignment was removed, the new one failed, and giving the old one back failed too: the group has no caller ID policy now. Tell the user.");
+        }
         try
         {
             var after = await ReadAsync(kind, state.Target.Id, cancellationToken);

@@ -5,7 +5,8 @@ using System.Text.Json;
 namespace PhoneDesk.Operations;
 
 /// <summary>A reason why a holiday change cannot be saved. <see cref="Code"/> is stable; the message is for the operator.</summary>
-public sealed record HolidayBlocker(string Code, string Message);
+/// <summary>Why a change cannot run: a code, the text, and the setting it is about when there is one.</summary>
+public sealed record HolidayBlocker(string Code, string Message, string Field = "");
 
 /// <summary>What a change of the dates of one holiday schedule would do. Nothing is changed by the check.</summary>
 public sealed class ScheduleEditAssessment

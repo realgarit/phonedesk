@@ -77,8 +77,8 @@ public sealed class EditAssessment
     public bool CanApply => Blockers.Count == 0 && Changes.Count > 0;
 }
 
-/// <summary>A warning of a change: a code (sharedSchedule, phoneNetwork, promptKindAtRun) and the text.</summary>
-public sealed record EditWarning(string Code, string Message);
+/// <summary>A warning of a change: a code (sharedSchedule, phoneNetwork, promptKindAtRun, storedPrompt), the text, and the setting it is about.</summary>
+public sealed record EditWarning(string Code, string Message, string Field = "");
 
 public sealed record EditOutcome(string Key, string Label, bool Saved, string Message);
 
@@ -240,7 +240,9 @@ public static class ObjectEdit
             }
             catch (ArgumentException ex)
             {
-                blockers.Add(new("invalid", $"{field.Label}: {ex.Message}"));
+                blockers.Add(IsTarget(field) && PhoneTarget.LooksLikeNumber(given.Value)
+                    ? new("phoneNumber", $"{field.Label}: {ex.Message}", field.Key)
+                    : new("invalid", $"{field.Label}: {ex.Message}", field.Key));
                 continue;
             }
 
@@ -277,7 +279,8 @@ public static class ObjectEdit
         {
             warnings.Add(new EditWarning(
                 "phoneNetwork",
-                "A call to an external number leaves through the resource account of this object. It needs a way to the phone network (Calling Plan, Operator Connect or Direct Routing); without it the transfer fails only on a real call. Make a test call."));
+                "A call to an external number leaves through the resource account of this object. It needs a way to the phone network (Calling Plan, Operator Connect or Direct Routing); without it the transfer fails only on a real call. Make a test call.",
+                changes.First(change => IsTargetKey(change.Key) && PhoneTarget.IsNumber(change.New)).Key));
         }
 
         // The list follows the order of the settings, also for a change added above.
@@ -483,6 +486,12 @@ public static class ObjectEdit
     /// <summary>The announcement kinds Teams keeps per exit, as in Set-CsCallQueue -Overflow&lt;kind&gt;TextToSpeechPrompt.</summary>
     public static readonly IReadOnlyList<string> PromptKinds = new[] { "Disconnect", "RedirectPerson", "RedirectVoiceApp", "RedirectPhoneNumber", "RedirectVoicemail", "SharedVoicemail" };
 
+    /// <summary>The lock reason of a queue announcement that is an audio file (the read script writes the same text).</summary>
+    public const string LockPromptAudio = "The announcement is an audio file. Replace it in the Teams admin center.";
+
+    /// <summary>The end of the lock reason of a queue announcement whose target kind is not known (the read script writes the same text).</summary>
+    public const string LockPromptKindUnknownEnd = "target is not known here, so its announcement is changed in the Teams admin center.";
+
     /// <summary>A forward to a sign-in name or a new object ID: person or voice app is known only when the script looks the account up.</summary>
     public const string PromptKindResolvedAtRun = "Redirect";
 
@@ -559,7 +568,7 @@ public static class ObjectEdit
         var targetAfter = After(targetKey);
         if (PhoneTarget.IsNumber(targetAfter) && actionAfter is "Voicemail" or "SharedVoicemail")
         {
-            blockers.Add(new("targetKind", $"{actionAfter} takes a person or a group, not a phone number. A phone number works with Forward."));
+            blockers.Add(new("targetKind", $"{actionAfter} takes a person or a group, not a phone number. A phone number works with Forward.", targetKey));
         }
 
         var kindBefore = PromptKind(state, exit, Now(actionKey), Now(targetKey));
@@ -571,10 +580,18 @@ public static class ObjectEdit
             changes.RemoveAll(change => change.Key == promptKey);
             if (kindAfter == PromptKindResolvedAtRun)
             {
-                if (!string.IsNullOrEmpty(given))
+                // An empty text is a change too when the field showed a text: the new target then gets no announcement.
+                if (given is not null && (given.Length > 0 || Now(promptKey).Length > 0))
                 {
-                    changes.Add(new EditChange(promptKey, field.Label, string.Empty, given));
-                    warnings.Add(new EditWarning("promptKindAtRun", $"{field.Label}: it is saved for the kind of the new target (a person, or a call queue or auto attendant), which is known when the change runs."));
+                    if (AudioPrompt(state, exit, "RedirectPerson") || AudioPrompt(state, exit, "RedirectVoiceApp"))
+                    {
+                        blockers.Add(new("promptAudio", $"{field.Label} cannot be changed here: the announcement for a forward to a person or a voice app is an audio file. Replace it in the Teams admin center.", promptKey));
+                    }
+                    else
+                    {
+                        changes.Add(new EditChange(promptKey, field.Label, string.Empty, given));
+                        warnings.Add(new EditWarning("promptKindAtRun", $"{field.Label}: it is saved for the kind of the new target (a person, or a call queue or auto attendant), which is known when the change runs.", promptKey));
+                    }
                 }
             }
             else
@@ -584,12 +601,22 @@ public static class ObjectEdit
                 {
                     if (AudioPrompt(state, exit, kindAfter))
                     {
-                        blockers.Add(new("locked", $"{field.Label} cannot be changed here: the announcement for the new action is an audio file. Replace it in the Teams admin center."));
+                        blockers.Add(new("promptAudio", $"{field.Label} cannot be changed here: the announcement for the new action is an audio file. Replace it in the Teams admin center.", promptKey));
                     }
                     else
                     {
                         changes.Add(new EditChange(promptKey, field.Label, stored, given));
                     }
+                }
+                else if (given is null && (stored.Length > 0 || AudioPrompt(state, exit, kindAfter)))
+                {
+                    // Teams keeps one announcement per action and target kind: the new one plays what it holds already.
+                    warnings.Add(new EditWarning(
+                        "storedPrompt",
+                        AudioPrompt(state, exit, kindAfter)
+                            ? $"{field.Label}: the new action plays the audio file Teams keeps for it."
+                            : $"{field.Label}: the new action plays the announcement Teams keeps for it: \"{stored}\". Give {promptKey} to change it.",
+                        promptKey));
                 }
             }
         }
@@ -600,7 +627,7 @@ public static class ObjectEdit
                        ?? (kindAfter == kindBefore ? Now(promptKey) : StoredPrompt(state, exit, "SharedVoicemail"));
             if (string.IsNullOrWhiteSpace(text))
             {
-                blockers.Add(new("announcementMissing", $"SharedVoicemail needs an announcement. Give {promptKey}."));
+                blockers.Add(new("announcementMissing", $"SharedVoicemail needs an announcement. Give {promptKey}.", promptKey));
             }
         }
     }
@@ -616,13 +643,21 @@ public static class ObjectEdit
     {
         public const string Prefix = "tel:";
 
-        /// <summary>True when the text is meant as a phone number: it starts with +, 00, tel: or a digit.</summary>
+        /// <summary>
+        /// True when the text is meant as a phone number: it starts with + or tel:, or it is digits
+        /// with the separators a number is written with. An object ID or a sign-in name that starts
+        /// with a digit is not a number.
+        /// </summary>
         public static bool LooksLikeNumber(string? text)
         {
             var value = (text ?? string.Empty).Trim();
-            return value.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
-                   || value.StartsWith('+')
-                   || (value.Length > 0 && char.IsAsciiDigit(value[0]));
+            if (value.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) || value.StartsWith('+'))
+            {
+                return true;
+            }
+
+            return value.Length > 0 && char.IsAsciiDigit(value[0]) && !Guid.TryParse(value, out _)
+                   && value.All(character => char.IsAsciiDigit(character) || character is ' ' or '-' or '.' or '/' or '(' or ')');
         }
 
         public static bool IsNumber(string? text)

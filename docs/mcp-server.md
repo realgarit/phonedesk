@@ -635,8 +635,14 @@ The desktop app has these on the **Caller ID** page; the server has `list_caller
   says so.
 - Teams has no command that changes a group assignment: a change removes it
   (`Remove-CsGroupPolicyAssignment`) and adds the new one (`New-CsGroupPolicyAssignment`). The
-  rank defaults to the group's rank now, or after the last one. The Global policy cannot be given
-  to a group.
+  rank defaults to the group's rank now (never past the last place), or after the last one. Until
+  the new assignment reaches the members they get another group's policy or Global; the plan warns
+  (`groupGap`). When the add fails, the script gives the group its old policy and rank back and
+  `stepResults` says whether that worked (`oldAssignmentRestored`); when it did not,
+  `groupHasNoPolicy` says the group has none now. A rank change is confirmed only when the new read
+  shows the new rank. The Global policy cannot be given to a group.
+- Taking a user's direct assignment away (`Global` or no policy) while the user is in a group with
+  a policy gives that group's policy, not Global; the plan warns (`groupPolicyApplies`).
 - A group assignment reaches the members in the background and can take several hours; the
   result says so. A new read confirms the assignment itself.
 - Creating and changing policies stays in the Teams admin center.

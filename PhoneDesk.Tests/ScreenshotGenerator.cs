@@ -2320,7 +2320,9 @@ namespace PhoneDesk.Tests
             {
                 new { groupId = "dddddddd-1111-2222-3333-444444444444", groupName = "Support Agents Pikett", policyName = "Hotline-Pikett", rank = 1 },
                 new { groupId = "ffffffff-1111-2222-3333-444444444444", groupName = "Verkauf Innendienst und Aussendienst Region Ostschweiz", policyName = "Anonym", rank = 2 },
-                new { groupId = "cccccccc-1111-2222-3333-444444444444", groupName = "", policyName = "Hotline-Pikett", rank = 3 }
+                new { groupId = "cccccccc-1111-2222-3333-444444444444", groupName = "", policyName = "Hotline-Pikett", rank = 3 },
+                // The group of the assign dialog has a policy already: the preview shows the remove-and-add warning.
+                new { groupId = "99999999-1111-2222-3333-444444444444", groupName = "Pikett Region Ostschweiz", policyName = "Anonym", rank = 4 }
             };
             object target = user
                 ? new

@@ -373,7 +373,16 @@ public static class GroupMembers
             })
             $pdIdentities = @(foreach ($pdInput in @($pdRequest.lookUp | Where-Object { $_ })) {
                 try {
-                    $pdUser = Get-MgUser -UserId ([string]$pdInput) -Property Id, DisplayName, UserPrincipalName -ErrorAction Stop
+                    # A sign-in name is looked up by filter: the SDK does not encode the # of a guest (…#EXT#@…) in the path.
+                    $pdGuid = [guid]::Empty
+                    if ([guid]::TryParse([string]$pdInput, [ref]$pdGuid)) {
+                        $pdUser = Get-MgUser -UserId ([string]$pdInput) -Property Id, DisplayName, UserPrincipalName -ErrorAction Stop
+                    }
+                    else {
+                        $pdUpn = ([string]$pdInput).Replace("'", "''")
+                        $pdUser = @(Get-MgUser -Filter "userPrincipalName eq '$pdUpn'" -Property Id, DisplayName, UserPrincipalName -ErrorAction Stop) | Select-Object -First 1
+                        if (-not $pdUser) { throw "The user '$pdInput' does not exist." }
+                    }
                     [ordered]@{ input = [string]$pdInput; id = [string]$pdUser.Id; displayName = [string]$pdUser.DisplayName; userPrincipalName = [string]$pdUser.UserPrincipalName; problem = '' }
                 }
                 catch {

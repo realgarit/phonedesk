@@ -150,14 +150,20 @@ namespace PhoneDesk.ViewModels
         private Task ShowEffectiveAsync() => RunBusyAsync(async () =>
         {
             EffectiveResult = string.Empty;
+            if (string.IsNullOrWhiteSpace(EffectiveUser))
+            {
+                EffectiveResult = GetText(UiTextKey.CallerIdGiveUser, "Give the sign-in name or object ID of the user.");
+                return;
+            }
+
             CallerIdState? state;
             try
             {
                 state = await ReadAsync(CallerIdPolicies.User, EffectiveUser);
             }
-            catch (ArgumentException ex)
+            catch (ArgumentException)
             {
-                EffectiveResult = ex.Message;
+                EffectiveResult = GetText(UiTextKey.CallerIdInvalidUser, "'{user}' is not a sign-in name or an object ID.", new Dictionary<string, object?> { ["user"] = EffectiveUser.Trim() });
                 return;
             }
 
@@ -251,10 +257,13 @@ namespace PhoneDesk.ViewModels
 
             if (failed is not null)
             {
-                StatusMessage = GetText(
-                    UiTextKey.CallerIdStepFailedStatus,
-                    "Not everything was done: {details}",
-                    new Dictionary<string, object?> { ["details"] = failed.Message });
+                var values = new Dictionary<string, object?> { ["details"] = failed.Message, ["policy"] = failed.Step.RestorePolicy, ["rank"] = failed.Step.RestoreRank };
+                StatusMessage = failed.Restored switch
+                {
+                    true => GetText(UiTextKey.CallerIdRestoredStatus, "The new group assignment failed. The group has '{policy}' at rank {rank} again. {details}", values),
+                    false => GetText(UiTextKey.CallerIdNoPolicyStatus, "The new group assignment failed, and the old one could not be given back: the group has no caller ID policy now. {details}", values),
+                    _ => GetText(UiTextKey.CallerIdStepFailedStatus, "Not everything was done: {details}", values)
+                };
             }
             else if (after is null)
             {
@@ -339,7 +348,7 @@ namespace PhoneDesk.ViewModels
                 });
             }
 
-            var selected = PolicyIndex;
+            var selected = PolicyIndex > 0 && PolicyIndex < PolicyChoices.Count ? PolicyChoices[PolicyIndex] : null;
             while (PolicyChoices.Count > 1)
             {
                 PolicyChoices.RemoveAt(PolicyChoices.Count - 1);
@@ -350,7 +359,8 @@ namespace PhoneDesk.ViewModels
                 PolicyChoices.Add(policy.Name);
             }
 
-            PolicyIndex = selected < PolicyChoices.Count ? selected : 0;
+            // The choice is kept by name: a policy added or removed since does not move it to another one.
+            PolicyIndex = selected is null ? 0 : Math.Max(0, PolicyChoices.IndexOf(selected));
             Findings = string.Join(Environment.NewLine, findings.Select(FindingText));
             IsLoaded = true;
             Summary = GetText(
@@ -362,14 +372,20 @@ namespace PhoneDesk.ViewModels
         private async Task<bool> PrepareAsync()
         {
             InvalidateCheck();
+            if (string.IsNullOrWhiteSpace(DialogTarget))
+            {
+                DialogPreview = Blocked(GetText(UiTextKey.CallerIdGiveTarget, "Give the user or the group."));
+                return false;
+            }
+
             CallerIdState? state;
             try
             {
                 state = await ReadAsync(IsGroupTarget ? CallerIdPolicies.Group : CallerIdPolicies.User, DialogTarget);
             }
-            catch (ArgumentException ex)
+            catch (ArgumentException)
             {
-                DialogPreview = Blocked(ex.Message);
+                DialogPreview = Blocked(GetText(UiTextKey.CallerIdInvalidUser, "'{user}' is not a sign-in name or an object ID.", new Dictionary<string, object?> { ["user"] = DialogTarget.Trim() }));
                 return false;
             }
 
@@ -402,7 +418,7 @@ namespace PhoneDesk.ViewModels
             var plan = CallerIdPolicies.Assess(state, policy, rank);
             var lines = new List<string> { CurrentText(state) };
             lines.AddRange(plan.Steps.Select(StepText));
-            lines.AddRange(plan.Warnings.Select(WarningText));
+            lines.AddRange(plan.Warnings.Select(warning => WarningText(warning, plan)));
             if (plan.Blockers.Count > 0)
             {
                 lines.Add(Blocked(string.Join(" ", plan.Blockers.Select(blocker => BlockerText(state, blocker)))));
@@ -464,8 +480,27 @@ namespace PhoneDesk.ViewModels
             };
         }
 
-        private string WarningText(CallerIdFinding warning)
-            => warning.Code == "groupDelay" ? GetText(UiTextKey.CallerIdGroupDelay, CallerIdPolicies.GroupDelayNote) : FindingText(warning);
+        private string WarningText(CallerIdFinding warning, CallerIdPlan plan)
+        {
+            var target = plan.State.Target;
+            var group = target?.GroupSources.OrderBy(source => source.Rank <= 0 ? int.MaxValue : source.Rank).FirstOrDefault();
+            return warning.Code switch
+            {
+                "groupDelay" => GetText(UiTextKey.CallerIdGroupDelay, CallerIdPolicies.GroupDelayNote),
+                "groupGap" => GetText(UiTextKey.CallerIdWarningGroupGap, warning.Message, new Dictionary<string, object?>
+                {
+                    ["policy"] = warning.Policy,
+                    ["rank"] = plan.Steps.LastOrDefault()?.RestoreRank ?? 0
+                }),
+                "groupPolicyApplies" => GetText(UiTextKey.CallerIdWarningGroupPolicyApplies, warning.Message, new Dictionary<string, object?>
+                {
+                    ["policy"] = warning.Policy,
+                    ["group"] = group is null ? string.Empty : group.GroupName.Length > 0 ? group.GroupName : group.GroupId,
+                    ["rank"] = group?.Rank ?? 0
+                }),
+                _ => FindingText(warning)
+            };
+        }
 
         private string EffectiveText(CallerIdState state, CallerIdEffective effective)
         {

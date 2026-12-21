@@ -84,6 +84,15 @@ public sealed class GroupMembersTests
     }
 
     [Fact]
+    public void Plan_FindsAGuestBySignInName()
+    {
+        const string Guest = "gast_fabrikam.com#EXT#@contoso.onmicrosoft.com";
+        var state = GroupMembers.Parse(Run(GroupMembers.GetReadCommand(SimulatedTenant.GroupId, new[] { Guest })));
+        var plan = GroupMembers.Assess(state, new[] { Guest }, Array.Empty<string>());
+        Assert.Equal("add|44444444-dddd-0000-0000-000000000004", Assert.Single(plan.Changes).Action + "|" + plan.Changes[0].Id);
+    }
+
+    [Fact]
     public void Read_FindsANameWithAnApostropheAndRefusesAnUnknownOne()
     {
         Assert.Equal("O'Brien Team", GroupMembers.Parse(Run(GroupMembers.GetReadCommand("O'Brien Team"))).DisplayName);

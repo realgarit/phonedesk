@@ -160,6 +160,17 @@ public sealed class ObjectEditTests
     public void PhoneTarget_IsKeptAsTeamsKeepsIt(string text, string? expected)
         => Assert.Equal(expected, ObjectEdit.PhoneTarget.Normalize(text));
 
+    [Theory]
+    [InlineData("+41 44 123 45 67", true)]
+    [InlineData("044 123 45 67", true)]
+    [InlineData("0041-44-123.45.67", true)]
+    [InlineData("tel:+41441234567", true)]
+    [InlineData("22222222-bbbb-0000-0000-000000000002", false)]
+    [InlineData("1stline@contoso.com", false)]
+    [InlineData("anna@contoso.com", false)]
+    public void PhoneTarget_TellsANumberFromAnAccount(string text, bool number)
+        => Assert.Equal(number, ObjectEdit.PhoneTarget.LooksLikeNumber(text));
+
     [Fact]
     public void CallQueue_ForwardsToAnExternalNumberWithItsAnnouncement()
     {
@@ -238,7 +249,26 @@ public sealed class ObjectEditTests
 
         // The new action has an audio announcement: a text cannot replace it here.
         var audio = ObjectEdit.Assess(state, Wanted(("timeoutAction", "Voicemail"), ("timeoutTarget", "anna@contoso.com"), ("timeoutPrompt", "Text")));
-        Assert.Contains(audio.Blockers, blocker => blocker.Code == "locked");
+        Assert.Contains(audio.Blockers, blocker => blocker.Code == "promptAudio");
+
+        // A new action with no announcement given plays what Teams keeps for it: the plan says what.
+        var stored = Assert.Single(ObjectEdit.Assess(state, Wanted(("timeoutAction", "Disconnect"), ("timeoutTarget", ""))).WarningDetails, warning => warning.Code == "storedPrompt");
+        Assert.Equal("timeoutPrompt", stored.Field);
+        Assert.Contains("\"Auf Wiederhören.\"", stored.Message, StringComparison.Ordinal);
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("timeoutAction", "Voicemail"), ("timeoutTarget", "anna@contoso.com"))).WarningDetails,
+            warning => warning.Code == "storedPrompt" && warning.Message.Contains("audio file", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CallQueue_ForwardToANewAccount_IsRefusedWhenTheAnnouncementForAPersonIsAnAudioFile()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(
+            TimeoutToNumber + "; $global:pdFakeQueue | Add-Member -NotePropertyName TimeoutRedirectPersonAudioFilePrompt -NotePropertyValue 'audio-2' -Force",
+            ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("timeoutTarget", "anna@contoso.com"), ("timeoutPrompt", "Text"))).Blockers,
+            blocker => blocker.Code == "promptAudio");
+        // Without an announcement the forward itself is fine.
+        Assert.Empty(ObjectEdit.Assess(state, Wanted(("timeoutTarget", "anna@contoso.com"))).Blockers);
     }
 
     [Fact]
@@ -252,7 +282,20 @@ public sealed class ObjectEditTests
         Assert.Contains(ObjectEdit.Assess(state, Wanted(("overflowAction", "Voicemail"), ("overflowTarget", "+41441234567"))).Blockers,
             blocker => blocker.Code == "targetKind");
         Assert.Contains(ObjectEdit.Assess(state, Wanted(("overflowAction", "Forward"), ("overflowTarget", "044 123 45 67"))).Blockers,
-            blocker => blocker.Code == "invalid" && blocker.Message.Contains("international form", StringComparison.Ordinal));
+            blocker => blocker.Code == "phoneNumber" && blocker.Field == "overflowTarget" && blocker.Message.Contains("international form", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("22222222-bbbb-0000-0000-000000000002")]
+    [InlineData("4f1c2d3e-1111-2222-3333-444444444444")]
+    [InlineData("1stline@contoso.com")]
+    public void CallQueue_TakesAnObjectIdOrSignInNameThatStartsWithADigit(string target)
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        var forward = ObjectEdit.Assess(state, Wanted(("overflowAction", "Forward"), ("overflowTarget", target)));
+        Assert.Empty(forward.Blockers);
+        Assert.Equal(target, forward.Changes.Single(change => change.Key == "overflowTarget").New);
+        Assert.Empty(ObjectEdit.Assess(state, Wanted(("overflowAction", "SharedVoicemail"), ("overflowTarget", target), ("overflowPrompt", "Hinterlassen Sie eine Nachricht."))).Blockers);
     }
 
     [Fact]

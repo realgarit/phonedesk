@@ -88,7 +88,8 @@ public static class SimulatedTenant
         $global:pdFakeDirectory = @(
             [pscustomobject]@{ Id = 'eeeeeeee-1111-2222-3333-444444444444'; DisplayName = 'Anna Muster'; UserPrincipalName = 'anna@contoso.com' },
             [pscustomobject]@{ Id = '22222222-bbbb-0000-0000-000000000002'; DisplayName = 'Ben Beispiel'; UserPrincipalName = 'ben@contoso.com' },
-            [pscustomobject]@{ Id = '33333333-cccc-0000-0000-000000000003'; DisplayName = 'Carla Test'; UserPrincipalName = 'carla@contoso.com' })
+            [pscustomobject]@{ Id = '33333333-cccc-0000-0000-000000000003'; DisplayName = 'Carla Test'; UserPrincipalName = 'carla@contoso.com' },
+            [pscustomobject]@{ Id = '44444444-dddd-0000-0000-000000000004'; DisplayName = 'Gast Extern'; UserPrincipalName = "gast_fabrikam.com#EXT#@contoso.onmicrosoft.com" })
         $global:pdFakeMembers = [System.Collections.Generic.List[string]]::new()
         $global:pdFakeMembers.Add('eeeeeeee-1111-2222-3333-444444444444')
         $global:pdFakeMembers.Add('33333333-cccc-0000-0000-000000000003')
@@ -102,7 +103,14 @@ public static class SimulatedTenant
                 [pscustomobject]@{ Id = $pdId; AdditionalProperties = @{ displayName = $pdUser.DisplayName; userPrincipalName = $pdUser.UserPrincipalName; '@odata.type' = '#microsoft.graph.user' } }
             }
         }
-        function Get-MgUser { [CmdletBinding()] param($UserId, $Property)
+        function Get-MgUser { [CmdletBinding()] param($UserId, $Filter, $Property)
+            if ($Filter) {
+                if ($Filter -notmatch "^userPrincipalName eq '(.*)'$") { throw "Unsupported filter: $Filter" }
+                $pdUpn = $Matches[1].Replace("''", "'")
+                return $global:pdFakeDirectory | Where-Object { $_.UserPrincipalName -eq $pdUpn }
+            }
+            # Like the SDK, a # in the path is not encoded, so a guest's sign-in name is not found by -UserId.
+            if ("$UserId".Contains('#')) { throw "Resource '$UserId' does not exist or one of its queried reference-property objects are not present." }
             $pdUser = $global:pdFakeDirectory | Where-Object { $_.Id -eq $UserId -or $_.UserPrincipalName -eq $UserId }
             if (-not $pdUser) { throw "Resource '$UserId' does not exist or one of its queried reference-property objects are not present." }
             return $pdUser

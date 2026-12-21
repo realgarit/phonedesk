@@ -16,6 +16,7 @@ with the app; there is nothing extra to download.
 | Session | `session_status`, `check_modules`, `connect_teams`, `connect_graph`, `disconnect` |
 | Configuration (local) | `configuration_get`, `configuration_options`, `configuration_update`, `configuration_replace`, `configuration_reset`, `configuration_export`, `configuration_import`, `swiss_holidays`, `swiss_holidays_apply`, `public_holidays`, `public_holidays_apply`, `import_holiday_calendar` |
 | Read the tenant | `tenant_overview`, `list_auto_attendants`, `list_call_queues`, `list_resource_accounts`, `list_m365_groups`, `tenant_details`, `audit_history` |
+| Groups and caller ID | `list_group_members`, `change_group_members`, `list_caller_id_policies`, `caller_id_effective_policy`, `assign_caller_id_policy` |
 | Health check | `run_health_check`, `health_rules`, `health_rule_set`, `health_finding_set_suppressed` |
 | Backup and comparison | `backup_tenant`, `list_backups`, `compare_with_backup`, `created_objects` |
 | Migration to another tenant | `export_migration_package`, `import_migration_package` |
@@ -596,6 +597,49 @@ use the same read scripts, checks and change scripts (`PhoneNumbers`).
 - After a change the number is read again, and the result says who has it.
 - Nothing here releases a number from the inventory. `release_phone_number` is the separate,
   destructive tool for an unassigned Direct Routing number.
+
+### Members of a group
+
+The desktop app has this in the **Members** dialog of the **M365 Groups** page; the server has
+`list_group_members` (read-only) and `change_group_members`. Both use `GroupMembers`.
+
+- The group is given by object ID or exact display name; a name that several groups have is
+  refused. Users to add are given by sign-in name or object ID; members to remove by sign-in name
+  or object ID.
+- The check looks up every user and lists what is added, removed and skipped with the reason (not
+  found, a member already, not a member, given to add and to remove). The plan is bound to the
+  members at the check: a group that changed after it refuses the plan.
+- Microsoft Graph changes only Microsoft 365 groups and cloud security groups. A dynamic, synced,
+  mail-enabled security, distribution or role-assignable group is refused with the reason.
+- Each member is changed on its own step; one that fails does not stop the others. A new read of
+  the group confirms each member. A call queue that takes its agents from the group follows after
+  some minutes.
+
+### Caller ID policies
+
+The desktop app has these on the **Caller ID** page; the server has `list_caller_id_policies` and
+`caller_id_effective_policy` (both read-only) and `assign_caller_id_policy`. Both use
+`CallerIdPolicies`.
+
+| Task | Tool |
+|---|---|
+| What each policy shows (anonymous, the user's number, a resource account's number), its resource account with sign-in name and number, the groups with their rank, and findings | `list_caller_id_policies` |
+| Which policy one user gets, and from where (direct, a group with its rank, or Global) | `caller_id_effective_policy` |
+| Give a policy to a user or a group at a rank, or take it away | `assign_caller_id_policy` |
+
+- Findings: `resourceAccountMissing`, `resourceAccountWithoutNumber`, `legacyServiceSubstitute`
+  (the retired Service substitute; Teams supports Anonymous, LineUri and Resource) and
+  `policyMissing` (a group assignment of a policy that does not exist).
+- A direct assignment wins over every group; among groups rank 1 wins over 2. The effective policy
+  is what `Get-CsUserPolicyAssignment` reports; an empty answer is the Global policy, and the tool
+  says so.
+- Teams has no command that changes a group assignment: a change removes it
+  (`Remove-CsGroupPolicyAssignment`) and adds the new one (`New-CsGroupPolicyAssignment`). The
+  rank defaults to the group's rank now, or after the last one. The Global policy cannot be given
+  to a group.
+- A group assignment reaches the members in the background and can take several hours; the
+  result says so. A new read confirms the assignment itself.
+- Creating and changing policies stays in the Teams admin center.
 
 ### Audio files and the application they belong to
 

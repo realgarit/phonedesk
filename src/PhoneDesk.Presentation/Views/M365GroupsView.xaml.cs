@@ -21,6 +21,11 @@ namespace PhoneDesk.Views
         private void CreateGroupBackdrop_PointerPressed(object? sender, PointerPressedEventArgs e)
             => DialogEventHelper.CloseOnBackdropClick(VM, VM?.CloseCreateGroupDialogCommand);
 
+        private void MembersBackdrop_PointerPressed(object? sender, PointerPressedEventArgs e)
+            => DialogEventHelper.CloseOnBackdropClick(VM, VM?.CloseMembersCommand);
+
+        private void MembersCard_PointerPressed(object? sender, PointerPressedEventArgs e) => DialogEventHelper.StopPropagation(sender, e);
+
         private void ConfirmVariablesCard_PointerPressed(object? sender, PointerPressedEventArgs e) => DialogEventHelper.StopPropagation(sender, e);
         private void CreateGroupCard_PointerPressed(object? sender, PointerPressedEventArgs e) => DialogEventHelper.StopPropagation(sender, e);
     }

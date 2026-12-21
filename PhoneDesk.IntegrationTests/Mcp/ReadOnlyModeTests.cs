@@ -44,7 +44,7 @@ public sealed class ReadOnlyModeTests
         Assert.Equal(
             McpToolCatalog.ReadOnlyServerTools.Concat(McpToolCatalog.SignInTools).OrderBy(name => name, StringComparer.Ordinal),
             offered);
-        Assert.Equal(28, offered.Count);
+        Assert.Equal(31, offered.Count);
         Assert.Contains("export_migration_package", offered);
         Assert.Contains("session_status", offered);
         Assert.Contains("list_call_queues", offered);

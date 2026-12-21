@@ -82,6 +82,7 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
@@ -103,6 +104,15 @@
                     </Button>
 
                     <Button Grid.Column="2"
+                            Command="{Binding OpenMembersCommand}"
+                            Margin="0,0,16,0" Classes="IconText">
+                        <StackPanel Orientation="Horizontal">
+                            <fi:SymbolIcon Symbol="PersonAdd"/>
+                            <TextBlock Text="{loc:Translate Key=GroupMembersAction}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Column="3"
                             Command="{Binding RemoveM365GroupCommand}"
                             Margin="0,0,16,0" Classes="IconText">
                         <StackPanel Orientation="Horizontal">
@@ -111,7 +121,7 @@
                         </StackPanel>
                     </Button>
 
-                    <TextBox Grid.Column="3"
+                    <TextBox Grid.Column="4"
                              Text="{Binding SearchText}"
                              Watermark="{loc:Translate Key=M365GroupsSearchWatermark}"
                              ToolTip.Tip="{loc:Translate Key=M365GroupsSearchTooltip}"
@@ -265,6 +275,86 @@
                             </Button>
                         </StackPanel>
                     </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Members Dialog - Border overlay -->
+            <Border IsVisible="{Binding ShowMembersDialog}"
+                    Background="#80000000"
+                    ZIndex="1000"
+                    PointerPressed="MembersBackdrop_PointerPressed">
+                <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24"
+                      PointerPressed="MembersCard_PointerPressed">
+                    <Border Classes="dialog" Width="900" MaxHeight="640" Margin="16">
+                        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="10">
+                            <TextBlock Grid.Row="0" Text="{loc:Translate Key=GroupMembersDialogTitle}" Classes="dialog-title" Margin="0"/>
+                            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="12" IsEnabled="{Binding !IsBusy}">
+                                <TextBox Text="{Binding MembersGroup}" Watermark="{loc:Translate Key=GroupMembersGroupWatermark}"
+                                         AutomationProperties.Name="{loc:Translate Key=GroupMembersGroupWatermark}"/>
+                                <Button Grid.Column="1" Command="{Binding LoadMembersCommand}" Classes="IconText">
+                                    <StackPanel Orientation="Horizontal">
+                                        <fi:SymbolIcon Symbol="ArrowSync"/>
+                                        <TextBlock Text="{loc:Translate Key=EditSettingsLoadAction}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <TextBlock Grid.Row="2" Text="{Binding MembersInfo}" TextWrapping="Wrap" FontSize="13"
+                                       IsVisible="{Binding MembersLoaded}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                            <Grid Grid.Row="3" ColumnDefinitions="*,*" ColumnSpacing="12" MinHeight="220" IsVisible="{Binding MembersLoaded}">
+                                <Border Classes="sunken" Padding="12">
+                                    <Grid RowDefinitions="Auto,*" RowSpacing="6">
+                                        <TextBlock Text="{loc:Translate Key=GroupMembersRemoveHint}" FontSize="12"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                            <ItemsControl ItemsSource="{Binding MemberRows}" IsEnabled="{Binding MembersCanChange}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox IsChecked="{Binding Remove}" Margin="0,2" AutomationProperties.Name="{Binding Title}"
+                                                                  ToolTip.Tip="{Binding Title}">
+                                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                                                        </CheckBox>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+                                <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="10">
+                                    <TextBox Text="{Binding MembersToAdd}" IsEnabled="{Binding MembersCanChange}"
+                                             AcceptsReturn="True" TextWrapping="Wrap" Height="72" VerticalContentAlignment="Top"
+                                             Watermark="{loc:Translate Key=GroupMembersAddWatermark}"
+                                             AutomationProperties.Name="{loc:Translate Key=GroupMembersAddWatermark}"/>
+                                    <Border Grid.Row="1" Classes="sunken" Padding="12" IsVisible="{Binding HasMembersSummary}">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                            <SelectableTextBlock Text="{Binding MembersSummary}" TextWrapping="Wrap" FontSize="13"/>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Grid>
+                            </Grid>
+                            <TextBlock Grid.Row="4" Text="{Binding MembersStatus}" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                            <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
+                                <Button Command="{Binding CloseMembersCommand}" Classes="IconText">
+                                    <StackPanel Orientation="Horizontal">
+                                        <fi:SymbolIcon Symbol="Dismiss"/>
+                                        <TextBlock Text="{loc:Translate Key=CommonClose}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{Binding CheckMembersCommand}" Classes="IconText" IsEnabled="{Binding MembersCanChange}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <fi:SymbolIcon Symbol="Search"/>
+                                        <TextBlock Text="{loc:Translate Key=HolidayManagerCheckAction}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{Binding ApplyMembersCommand}" Classes="accent IconText" IsEnabled="{Binding CanApplyMembers}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <fi:SymbolIcon Symbol="Checkmark"/>
+                                        <TextBlock Text="{loc:Translate Key=HolidayManagerApplyAction}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
                     </Border>
                 </Grid>
             </Border>

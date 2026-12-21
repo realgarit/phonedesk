@@ -97,6 +97,7 @@ namespace PhoneDesk.Services
             public const string HealthCheck = "Health Check";
             public const string HolidayManager = "Holiday Manager";
             public const string PhoneNumbers = "Phone Numbers";
+            public const string CallerId = "Caller ID";
             public const string SetupRuns = "Setup Runs";
             public const string EditSettings = "Edit Settings";
             public const string Profiles = "Profiles";

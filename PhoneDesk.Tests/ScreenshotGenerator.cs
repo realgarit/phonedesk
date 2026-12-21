@@ -310,6 +310,14 @@ namespace PhoneDesk.Tests
             new("Profiles", true, "profiles-other-profile-de.png", "otherprofile-profiles-list-de"),
             new("GetStarted", true, "get-started-other-profile-en.png", "otherprofile-profiles-list-en"),
             new("GetStarted", true, "get-started-other-profile-de.png", "otherprofile-profiles-list-de"),
+            new("CallerID", true, "caller-id-empty-en.png", "callerid-empty-en"),
+            new("CallerID", true, "caller-id-empty-de.png", "callerid-empty-de"),
+            new("CallerID", true, "caller-id-policies-en.png", "callerid-policies-en"),
+            new("CallerID", true, "caller-id-policies-de.png", "callerid-policies-de"),
+            new("CallerID", true, "caller-id-effective-en.png", "callerid-effective-en"),
+            new("CallerID", true, "caller-id-effective-de.png", "callerid-effective-de"),
+            new("CallerID", true, "caller-id-assign-en.png", "callerid-assign-en"),
+            new("CallerID", true, "caller-id-assign-de.png", "callerid-assign-de"),
             new("EditSettings", true, "edit-settings-empty-en.png", "editsettings-empty-en"),
             new("EditSettings", true, "edit-settings-empty-de.png", "editsettings-empty-de"),
             new("EditSettings", true, "edit-settings-queue-en.png", "editsettings-queue-en"),
@@ -357,6 +365,12 @@ namespace PhoneDesk.Tests
             new("M365Groups", true, "m365-groups.png"),
             new("M365Groups", true, "task5-m365-groups-empty-en.png", "task5-m365-empty-en"),
             new("M365Groups", true, "task5-m365-groups-empty-de.png", "task5-m365-empty-de"),
+            new("M365Groups", true, "m365-members-empty-en.png", "m365-members-empty-en"),
+            new("M365Groups", true, "m365-members-empty-de.png", "m365-members-empty-de"),
+            new("M365Groups", true, "m365-members-plan-en.png", "m365-members-plan-en"),
+            new("M365Groups", true, "m365-members-plan-de.png", "m365-members-plan-de"),
+            new("M365Groups", true, "m365-members-blocked-en.png", "m365-members-blocked-en"),
+            new("M365Groups", true, "m365-members-blocked-de.png", "m365-members-blocked-de"),
             new("CallQueues", true, "call-queues.png"),
             new("CallQueues", true, "task5-call-queues-populated-en.png", "task5-callqueues-populated-en"),
             new("CallQueues", true, "task5-call-queues-populated-de.png", "task5-callqueues-populated-de"),
@@ -1117,6 +1131,46 @@ namespace PhoneDesk.Tests
                     m365.ShowCreateGroupDialog = false;
                     break;
 
+                case M365GroupsViewModel m365 when scenario.StartsWith("m365-members-empty", StringComparison.Ordinal):
+                    m365.ShowMembersDialog = true;
+                    m365.MembersGroup = string.Empty;
+                    break;
+
+                case M365GroupsViewModel m365 when scenario.StartsWith("m365-members-", StringComparison.Ordinal):
+                    {
+                        var blockedGroup = scenario.StartsWith("m365-members-blocked", StringComparison.Ordinal);
+                        var members = new List<PhoneDesk.Operations.GroupMember>
+                        {
+                            new("11111111-2222-3333-4444-555555555501", "Anna Muster", "anna.muster@contoso.com", "user"),
+                            new("11111111-2222-3333-4444-555555555502", "Benedikt von Allmen-Schwarzenbach (Pikett Region Ostschweiz)", "benedikt.vonallmen-schwarzenbach@contoso.onmicrosoft.com", "user"),
+                            new("11111111-2222-3333-4444-555555555503", "Carla Rossi", "carla.rossi@contoso.com", "user"),
+                            new("11111111-2222-3333-4444-555555555504", "David Keller", "david.keller@contoso.com", "user"),
+                            new("11111111-2222-3333-4444-555555555505", "Eva Huber", "eva.huber@contoso.com", "user"),
+                            new("11111111-2222-3333-4444-555555555506", "Fabian Meier", "fabian.meier@contoso.com", "user"),
+                            new("11111111-2222-3333-4444-555555555507", "Gabriela Steiner", "gabriela.steiner@contoso.com", "user")
+                        };
+                        var state = new PhoneDesk.Operations.GroupMembersState
+                        {
+                            Id = "dddddddd-1111-2222-3333-444444444444",
+                            DisplayName = blockedGroup ? "All Support Staff (dynamic)" : "Support Agents Pikett",
+                            GroupTypes = blockedGroup ? new[] { "DynamicMembership" } : new[] { "Unified" },
+                            MailEnabled = !blockedGroup,
+                            SecurityEnabled = true,
+                            Members = members,
+                            Identities = new[]
+                            {
+                                new PhoneDesk.Operations.GroupIdentity("hans.zimmermann@contoso.com", "11111111-2222-3333-4444-555555555508", "Hans Zimmermann", "hans.zimmermann@contoso.com", string.Empty),
+                                new PhoneDesk.Operations.GroupIdentity("carla.rossi@contoso.com", "11111111-2222-3333-4444-555555555503", "Carla Rossi", "carla.rossi@contoso.com", string.Empty),
+                                new PhoneDesk.Operations.GroupIdentity("nobody@contoso.com", string.Empty, string.Empty, string.Empty, "Resource 'nobody@contoso.com' does not exist or one of its queried reference-property objects are not present.")
+                            }
+                        };
+                        m365.ShowMembersForDisplay(
+                            state,
+                            blockedGroup ? Array.Empty<string>() : new[] { "hans.zimmermann@contoso.com", "carla.rossi@contoso.com", "nobody@contoso.com" },
+                            blockedGroup ? Array.Empty<string>() : new[] { "11111111-2222-3333-4444-555555555502" });
+                        break;
+                    }
+
                 case CallQueuesViewModel callQueues when scenario.StartsWith("task5-callqueues-populated", StringComparison.Ordinal):
                     {
                     var translation = provider.GetRequiredService<ITranslationService>();
@@ -1451,6 +1505,18 @@ namespace PhoneDesk.Tests
                             ["routingMethod"] = "LongestIdle", ["agentAlertTime"] = "20", ["timeoutAction"] = "Forward",
                             ["timeoutTarget"] = "racq-contoso-support@contoso.onmicrosoft.com"
                         });
+                    break;
+
+                case CallerIdViewModel callerId when scenario.StartsWith("callerid-policies", StringComparison.Ordinal):
+                    callerId.ShowForDisplay(CallerIdDisplayOutput(user: true));
+                    break;
+
+                case CallerIdViewModel callerId when scenario.StartsWith("callerid-effective", StringComparison.Ordinal):
+                    callerId.ShowForDisplay(CallerIdDisplayOutput(user: true), "benedikt.vonallmen-schwarzenbach@contoso.onmicrosoft.com");
+                    break;
+
+                case CallerIdViewModel callerId when scenario.StartsWith("callerid-assign", StringComparison.Ordinal):
+                    callerId.CheckForDisplay(CallerIdDisplayOutput(user: false), 1, "Pikett Region Ostschweiz", "Hotline-Pikett", "1");
                     break;
 
                 case EditSettingsViewModel editSettings when scenario.StartsWith("editsettings-announce", StringComparison.Ordinal):
@@ -2237,6 +2303,44 @@ namespace PhoneDesk.Tests
             public Task SignOutAsync() => Task.CompletedTask;
 
             public Task<bool> HasCachedAccountAsync() => Task.FromResult(false);
+        }
+
+        /// <summary>A caller ID read as the script prints it, for the renders: long names, findings, a user or a group.</summary>
+        private static string CallerIdDisplayOutput(bool user)
+        {
+            var policies = new object[]
+            {
+                new { identity = "Global", description = "", substitute = "LineUri", companyName = "", serviceNumber = "", resourceAccountId = "", resourceAccountUpn = "", resourceAccountNumber = "", resourceAccountProblem = "" },
+                new { identity = "Tag:Hotline-Pikett", description = "Pikett und Hotline zeigen die Hauptnummer", substitute = "Resource", companyName = "Contoso", serviceNumber = "", resourceAccountId = "aaaaaaaa-1111-2222-3333-444444444444", resourceAccountUpn = "ra-hotline-pikett-ostschweiz@contoso.onmicrosoft.com", resourceAccountNumber = "tel:+41445550100", resourceAccountProblem = "" },
+                new { identity = "Tag:Anonym", description = "", substitute = "Anonymous", companyName = "", serviceNumber = "", resourceAccountId = "", resourceAccountUpn = "", resourceAccountNumber = "", resourceAccountProblem = "" },
+                new { identity = "Tag:Zentrale-ohne-Nummer", description = "", substitute = "Resource", companyName = "", serviceNumber = "", resourceAccountId = "bbbbbbbb-1111-2222-3333-444444444444", resourceAccountUpn = "ra-zentrale@contoso.onmicrosoft.com", resourceAccountNumber = "", resourceAccountProblem = "" },
+                new { identity = "Tag:Alt-Servicenummer", description = "", substitute = "Service", companyName = "", serviceNumber = "41445550199", resourceAccountId = "", resourceAccountUpn = "", resourceAccountNumber = "", resourceAccountProblem = "" }
+            };
+            var groups = new object[]
+            {
+                new { groupId = "dddddddd-1111-2222-3333-444444444444", groupName = "Support Agents Pikett", policyName = "Hotline-Pikett", rank = 1 },
+                new { groupId = "ffffffff-1111-2222-3333-444444444444", groupName = "Verkauf Innendienst und Aussendienst Region Ostschweiz", policyName = "Anonym", rank = 2 },
+                new { groupId = "cccccccc-1111-2222-3333-444444444444", groupName = "", policyName = "Hotline-Pikett", rank = 3 }
+            };
+            object target = user
+                ? new
+                {
+                    kind = "user", input = "benedikt.vonallmen-schwarzenbach@contoso.onmicrosoft.com", id = "22222222-bbbb-0000-0000-000000000002",
+                    displayName = "Benedikt von Allmen-Schwarzenbach", userPrincipalName = "benedikt.vonallmen-schwarzenbach@contoso.onmicrosoft.com",
+                    number = "tel:+41441110002", problem = "", directPolicy = "", effectivePolicy = "Hotline-Pikett",
+                    groupSources = new object[]
+                    {
+                        new { groupId = "dddddddd-1111-2222-3333-444444444444", groupName = "", policyName = "Hotline-Pikett", rank = 0 },
+                        new { groupId = "ffffffff-1111-2222-3333-444444444444", groupName = "", policyName = "Anonym", rank = 0 }
+                    }
+                }
+                : new
+                {
+                    kind = "group", input = "Pikett Region Ostschweiz", id = "99999999-1111-2222-3333-444444444444",
+                    displayName = "Pikett Region Ostschweiz", userPrincipalName = "", number = "", problem = "", directPolicy = "", effectivePolicy = "",
+                    groupSources = Array.Empty<object>()
+                };
+            return PhoneDesk.Operations.CallerIdPolicies.ReadMarker + System.Text.Json.JsonSerializer.Serialize(new { policies, groupAssignments = groups, target });
         }
     }
 }

@@ -70,6 +70,154 @@ public static class SimulatedTenant
         return string.Join("; ", lines);
     }
 
+    public const string GroupName = "Support Agents";
+    public const string GroupId = "dddddddd-1111-2222-3333-444444444444";
+
+    /// <summary>The members both heads add to <see cref="GroupName"/>: one user and one that does not exist.</summary>
+    public static IReadOnlyList<string> GroupAdd { get; } = new[] { "ben@contoso.com", "nobody@contoso.com" };
+
+    /// <summary>The member both heads remove.</summary>
+    public static IReadOnlyList<string> GroupRemove { get; } = new[] { "anna@contoso.com" };
+
+    /// <summary>The members of the group after both changes, by sign-in name.</summary>
+    public const string ExpectedGroupState = "ben@contoso.com; carla@contoso.com";
+
+    /// <summary>Stand-ins for the Graph group cmdlets. They keep the members of one Microsoft 365 group.</summary>
+    public const string GroupTenant = """
+        $global:pdFakeGroup = [pscustomobject]@{ Id = 'dddddddd-1111-2222-3333-444444444444'; DisplayName = 'Support Agents'; GroupTypes = @('Unified'); MailEnabled = $true; SecurityEnabled = $false; OnPremisesSyncEnabled = $null; IsAssignableToRole = $null }
+        $global:pdFakeDirectory = @(
+            [pscustomobject]@{ Id = 'eeeeeeee-1111-2222-3333-444444444444'; DisplayName = 'Anna Muster'; UserPrincipalName = 'anna@contoso.com' },
+            [pscustomobject]@{ Id = '22222222-bbbb-0000-0000-000000000002'; DisplayName = 'Ben Beispiel'; UserPrincipalName = 'ben@contoso.com' },
+            [pscustomobject]@{ Id = '33333333-cccc-0000-0000-000000000003'; DisplayName = 'Carla Test'; UserPrincipalName = 'carla@contoso.com' })
+        $global:pdFakeMembers = [System.Collections.Generic.List[string]]::new()
+        $global:pdFakeMembers.Add('eeeeeeee-1111-2222-3333-444444444444')
+        $global:pdFakeMembers.Add('33333333-cccc-0000-0000-000000000003')
+        function Get-MgGroup { [CmdletBinding()] param($GroupId, $Filter, [switch]$All, $Property)
+            if ($GroupId -eq $global:pdFakeGroup.Id -or $Filter -eq "displayName eq 'Support Agents'") { return $global:pdFakeGroup }
+            if ($Filter -eq "displayName eq 'O''Brien Team'") { return [pscustomobject]@{ Id = '44444444-dddd-0000-0000-000000000004'; DisplayName = "O'Brien Team"; GroupTypes = @(); MailEnabled = $true; SecurityEnabled = $false } }
+        }
+        function Get-MgGroupMember { [CmdletBinding()] param($GroupId, [switch]$All)
+            foreach ($pdId in @($global:pdFakeMembers)) {
+                $pdUser = $global:pdFakeDirectory | Where-Object { $_.Id -eq $pdId }
+                [pscustomobject]@{ Id = $pdId; AdditionalProperties = @{ displayName = $pdUser.DisplayName; userPrincipalName = $pdUser.UserPrincipalName; '@odata.type' = '#microsoft.graph.user' } }
+            }
+        }
+        function Get-MgUser { [CmdletBinding()] param($UserId, $Property)
+            $pdUser = $global:pdFakeDirectory | Where-Object { $_.Id -eq $UserId -or $_.UserPrincipalName -eq $UserId }
+            if (-not $pdUser) { throw "Resource '$UserId' does not exist or one of its queried reference-property objects are not present." }
+            return $pdUser
+        }
+        function New-MgGroupMember { [CmdletBinding()] param($GroupId, $DirectoryObjectId)
+            if ($global:pdFakeMembers.Contains($DirectoryObjectId)) { throw 'One or more added object references already exist for the following modified properties: members.' }
+            $global:pdFakeMembers.Add($DirectoryObjectId)
+        }
+        function Remove-MgGroupMemberDirectoryObjectByRef { [CmdletBinding()] param($GroupId, $DirectoryObjectId)
+            if (-not $global:pdFakeMembers.Remove($DirectoryObjectId)) { throw "Resource '$DirectoryObjectId' does not exist." }
+        }
+        """;
+
+    /// <summary>Fails with the member list when the group does not hold <see cref="ExpectedGroupState"/>.</summary>
+    public static async Task AssertExpectedGroupStateAsync(IPowerShellContextService tenant, CancellationToken cancellationToken)
+    {
+        var result = await tenant.ExecuteCommandWithDetailsAsync(GroupMembers.GetReadCommand(GroupId), null, null, cancellationToken);
+        var state = GroupMembers.Parse(result.Output);
+        var actual = string.Join("; ", state.Members.Select(member => member.UserPrincipalName).Order(StringComparer.Ordinal));
+        Assert.True(string.Equals(ExpectedGroupState, actual, StringComparison.Ordinal), "The group holds: " + actual);
+    }
+
+    public const string SalesGroupId = "ffffffff-1111-2222-3333-444444444444";
+
+    /// <summary>What both heads change: Ben loses his direct policy, and the Sales group gets Hotline at rank 1.</summary>
+    public static IReadOnlyList<(string Kind, string Target, string Policy, int? Rank)> CallerIdChanges { get; } = new[]
+    {
+        ("user", "ben@contoso.com", string.Empty, (int?)null),
+        ("group", "Sales", "Hotline", (int?)1)
+    };
+
+    /// <summary>The group assignments and direct assignments after both changes.</summary>
+    public const string ExpectedCallerIdState =
+        "dddddddd-1111-2222-3333-444444444444=Hotline@2; ffffffff-1111-2222-3333-444444444444=Hotline@1 | ben=";
+
+    /// <summary>
+    /// Stand-ins for the Teams caller ID cmdlets and the Graph group lookup. Policies: Global (the
+    /// user's number), Hotline (a resource account with a number), Anonym, NoNumber (a resource
+    /// account without a number) and OldService (the retired Service substitute). Support Agents has
+    /// Hotline at rank 1 and Sales Anonym at rank 2; Anna and Carla are in Support Agents; Ben has
+    /// Anonym directly.
+    /// </summary>
+    public const string CallerIdTenant = """
+        $global:pdClidPolicies = @(
+            [pscustomobject]@{ Identity = 'Global'; Description = ''; CallingIDSubstitute = 'LineUri'; EnableUserOverride = $false; BlockIncomingPstnCallerID = $false; ResourceAccount = $null; CompanyName = ''; ServiceNumber = '' },
+            [pscustomobject]@{ Identity = 'Tag:Hotline'; Description = 'Shows the hotline'; CallingIDSubstitute = 'Resource'; EnableUserOverride = $false; BlockIncomingPstnCallerID = $false; ResourceAccount = 'aaaaaaaa-1111-2222-3333-444444444444'; CompanyName = 'Contoso'; ServiceNumber = '' },
+            [pscustomobject]@{ Identity = 'Tag:Anonym'; Description = ''; CallingIDSubstitute = 'Anonymous'; EnableUserOverride = $false; BlockIncomingPstnCallerID = $false; ResourceAccount = $null; CompanyName = ''; ServiceNumber = '' },
+            [pscustomobject]@{ Identity = 'Tag:NoNumber'; Description = ''; CallingIDSubstitute = 'Resource'; EnableUserOverride = $false; BlockIncomingPstnCallerID = $false; ResourceAccount = 'bbbbbbbb-1111-2222-3333-444444444444'; CompanyName = ''; ServiceNumber = '' },
+            [pscustomobject]@{ Identity = 'Tag:OldService'; Description = ''; CallingIDSubstitute = 'Service'; EnableUserOverride = $false; BlockIncomingPstnCallerID = $false; ResourceAccount = $null; CompanyName = ''; ServiceNumber = '41445550199' })
+        $global:pdClidUsers = @(
+            [pscustomobject]@{ Identity = 'eeeeeeee-1111-2222-3333-444444444444'; DisplayName = 'Anna Muster'; UserPrincipalName = 'anna@contoso.com'; LineUri = 'tel:+41441110001' },
+            [pscustomobject]@{ Identity = '22222222-bbbb-0000-0000-000000000002'; DisplayName = 'Ben Beispiel'; UserPrincipalName = 'ben@contoso.com'; LineUri = '' },
+            [pscustomobject]@{ Identity = '33333333-cccc-0000-0000-000000000003'; DisplayName = 'Carla Test'; UserPrincipalName = 'carla@contoso.com'; LineUri = '' },
+            [pscustomobject]@{ Identity = 'aaaaaaaa-1111-2222-3333-444444444444'; DisplayName = 'Hotline'; UserPrincipalName = 'ra-hotline@contoso.com'; LineUri = 'tel:+41445550100' },
+            [pscustomobject]@{ Identity = 'bbbbbbbb-1111-2222-3333-444444444444'; DisplayName = 'No Number'; UserPrincipalName = 'ra-nonumber@contoso.com'; LineUri = '' })
+        $global:pdClidGroups = [System.Collections.Generic.List[object]]::new()
+        $global:pdClidGroups.Add([pscustomobject]@{ GroupId = 'dddddddd-1111-2222-3333-444444444444'; PolicyType = 'CallingLineIdentity'; PolicyName = 'Hotline'; Priority = 1 })
+        $global:pdClidGroups.Add([pscustomobject]@{ GroupId = 'ffffffff-1111-2222-3333-444444444444'; PolicyType = 'CallingLineIdentity'; PolicyName = 'Anonym'; Priority = 2 })
+        $global:pdClidDirect = @{ '22222222-bbbb-0000-0000-000000000002' = 'Anonym' }
+        $global:pdClidMembership = @{ 'dddddddd-1111-2222-3333-444444444444' = @('eeeeeeee-1111-2222-3333-444444444444', '33333333-cccc-0000-0000-000000000003'); 'ffffffff-1111-2222-3333-444444444444' = @() }
+        $global:pdClidGroupNames = @{ 'dddddddd-1111-2222-3333-444444444444' = 'Support Agents'; 'ffffffff-1111-2222-3333-444444444444' = 'Sales' }
+        function Get-CsCallingLineIdentity { [CmdletBinding()] param() $global:pdClidPolicies }
+        function Get-CsOnlineUser { [CmdletBinding()] param($Identity)
+            $pdUser = $global:pdClidUsers | Where-Object { $_.Identity -eq $Identity -or $_.UserPrincipalName -eq $Identity }
+            if (-not $pdUser) { throw "Management object not found for identity '$Identity'." }
+            return $pdUser
+        }
+        function Get-CsGroupPolicyAssignment { [CmdletBinding()] param($GroupId, $PolicyType) @($global:pdClidGroups) }
+        function Get-CsUserPolicyAssignment { [CmdletBinding()] param($Identity, $PolicyType)
+            $pdUser = Get-CsOnlineUser -Identity $Identity
+            $pdSources = @()
+            if ($global:pdClidDirect.ContainsKey($pdUser.Identity)) { $pdSources += [pscustomobject]@{ AssignmentType = 'Direct'; PolicyName = $global:pdClidDirect[$pdUser.Identity]; Reference = $null } }
+            foreach ($pdAssignment in @($global:pdClidGroups | Sort-Object Priority)) {
+                if (@($global:pdClidMembership[$pdAssignment.GroupId]) -contains $pdUser.Identity) { $pdSources += [pscustomobject]@{ AssignmentType = 'Group'; PolicyName = $pdAssignment.PolicyName; Reference = $pdAssignment.GroupId } }
+            }
+            if ($pdSources.Count -eq 0) { return }
+            [pscustomobject]@{ PolicyType = 'CallingLineIdentity'; PolicyName = $pdSources[0].PolicyName; PolicySource = $pdSources }
+        }
+        function Get-MgGroup { [CmdletBinding()] param($GroupId, $Filter, [switch]$All, $Property)
+            foreach ($pdKey in @($global:pdClidGroupNames.Keys)) {
+                if ($GroupId -eq $pdKey -or $Filter -eq "displayName eq '$($global:pdClidGroupNames[$pdKey])'") { return [pscustomobject]@{ Id = $pdKey; DisplayName = $global:pdClidGroupNames[$pdKey] } }
+            }
+            if ($GroupId) { throw "Resource '$GroupId' does not exist." }
+        }
+        function Grant-CsCallingLineIdentity { [CmdletBinding()] param($Identity, $PolicyName)
+            $pdUser = Get-CsOnlineUser -Identity $Identity
+            if ($PolicyName) {
+                if (-not ($global:pdClidPolicies | Where-Object { $_.Identity -eq "Tag:$PolicyName" })) { throw "Policy '$PolicyName' not found." }
+                $global:pdClidDirect[$pdUser.Identity] = $PolicyName
+            }
+            else { $global:pdClidDirect.Remove($pdUser.Identity) }
+        }
+        function Remove-CsGroupPolicyAssignment { [CmdletBinding()] param($GroupId, $PolicyType)
+            $pdOld = $global:pdClidGroups | Where-Object { $_.GroupId -eq $GroupId }
+            if (-not $pdOld) { throw "No assignment for group '$GroupId'." }
+            [void]$global:pdClidGroups.Remove($pdOld)
+            foreach ($pdItem in $global:pdClidGroups) { if ($pdItem.Priority -gt $pdOld.Priority) { $pdItem.Priority-- } }
+        }
+        function New-CsGroupPolicyAssignment { [CmdletBinding()] param($GroupId, $PolicyType, $PolicyName, $Rank)
+            if ($global:pdClidGroups | Where-Object { $_.GroupId -eq $GroupId }) { throw "The group already has a $PolicyType assignment." }
+            foreach ($pdItem in $global:pdClidGroups) { if ($pdItem.Priority -ge $Rank) { $pdItem.Priority++ } }
+            $global:pdClidGroups.Add([pscustomobject]@{ GroupId = $GroupId; PolicyType = $PolicyType; PolicyName = $PolicyName; Priority = [int]$Rank })
+        }
+        """;
+
+    /// <summary>Fails with what the tenant holds when it is not <see cref="ExpectedCallerIdState"/>.</summary>
+    public static async Task AssertExpectedCallerIdStateAsync(IPowerShellContextService tenant, CancellationToken cancellationToken)
+    {
+        var result = await tenant.ExecuteCommandWithDetailsAsync(CallerIdPolicies.GetReadCommand(CallerIdPolicies.User, "ben@contoso.com"), null, null, cancellationToken);
+        var state = CallerIdPolicies.Parse(result.Output);
+        var actual = string.Join("; ", state.GroupAssignments.OrderBy(item => item.GroupId, StringComparer.Ordinal).Select(item => $"{item.GroupId}={item.PolicyName}@{item.Rank}")) +
+                     " | ben=" + state.Target?.DirectPolicy;
+        Assert.True(string.Equals(ExpectedCallerIdState, actual, StringComparison.Ordinal), "The tenant holds: " + actual);
+    }
+
     public const string FreeNumber = "+41441110002";
     public const string AnnaNumber = "+41441110001";
     public const string Ben = "ben@contoso.com";

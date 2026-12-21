@@ -145,6 +145,7 @@ class Program
         services.AddTransient<HealthCheckViewModel>();
         services.AddTransient<HolidayManagerViewModel>();
         services.AddTransient<PhoneNumbersViewModel>();
+        services.AddTransient<CallerIdViewModel>();
         services.AddTransient<SetupRunsViewModel>();
         services.AddTransient<MigrationViewModel>();
         services.AddSingleton<ICallFlowPictureRenderer, PhoneDesk.Services.Reports.SkiaCallFlowPictureRenderer>();

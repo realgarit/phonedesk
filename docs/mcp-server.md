@@ -227,7 +227,11 @@ When the action or the kind of target changes, the plan compares the given text 
 for the new one and lists the change, so nothing is written that the plan did not show; a forward to a
 sign-in name that is not the current target is a person or a voice app only when the script looks it up,
 and the plan says so. An announcement is sent only when it is a listed change, so an audio announcement
-is never cleared. `SharedVoicemail` needs an announcement.
+is never cleared. `SharedVoicemail` needs an announcement. An audio announcement locks only the
+action it belongs to: another action has its own announcement, which can be given with it. A new
+action without an announcement plays the one Teams keeps for it, and the plan warns with that text
+(`storedPrompt`, or `storedPromptAudio` for an audio file). An object ID or sign-in name that starts
+with a digit is an account, not a phone number.
 
 Only a setting that differs from the tenant is sent. The first call returns each change with its
 old and new value; the second call with the `planId` saves them, one setting at a time, and a
@@ -238,7 +242,8 @@ announcement that is an audio file, and holidays (use the holiday tools). The op
 is shared, the new hours apply to every auto attendant that uses it, and the tools say so.
 
 The desktop app has the same on the **Edit Settings** page, and an **Edit** button on the call
-queue and auto attendant lists.
+queue and auto attendant lists. Like the tool, the page sends only the fields the operator changed,
+and the announcement field shows the announcement (or lock) of the action and target it shows.
 
 ### The readable report
 

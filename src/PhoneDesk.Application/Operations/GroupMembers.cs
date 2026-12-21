@@ -188,7 +188,8 @@ public static class GroupMembers
         }
 
         var removals = (remove ?? Array.Empty<string>()).Select(item => item.Trim()).Where(item => item.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        foreach (var input in (add ?? Array.Empty<string>()).Select(item => item.Trim()).Where(item => item.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+        var additions = (add ?? Array.Empty<string>()).Select(item => item.Trim()).Where(item => item.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var input in additions)
         {
             var found = state.Identities.FirstOrDefault(item => string.Equals(item.Input, input, StringComparison.OrdinalIgnoreCase));
             if (found is null)
@@ -215,7 +216,7 @@ public static class GroupMembers
 
         foreach (var input in removals)
         {
-            if ((add ?? Array.Empty<string>()).Contains(input, StringComparer.OrdinalIgnoreCase))
+            if (additions.Contains(input, StringComparer.OrdinalIgnoreCase))
             {
                 continue;
             }

@@ -44,6 +44,19 @@ public sealed class CallerIdTests
     }
 
     [Fact]
+    public void Effective_InSeveralGroups_IsThePolicyOfTheBestRank()
+    {
+        // Anna is in Support Agents (Hotline) and Sales (Anonym); Sales gets rank 1.
+        var state = CallerIdPolicies.Parse(Run(
+            "$global:pdClidMembership['ffffffff-1111-2222-3333-444444444444'] = @('eeeeeeee-1111-2222-3333-444444444444'); " +
+            "foreach ($pdItem in $global:pdClidGroups) { $pdItem.Priority = 3 - $pdItem.Priority }",
+            CallerIdPolicies.GetReadCommand(CallerIdPolicies.User, "anna@contoso.com")));
+        var effective = CallerIdPolicies.Effective(state);
+        Assert.Equal(("Anonym", "group", SimulatedTenant.SalesGroupId), (effective.Policy, effective.Source, effective.GroupId));
+        Assert.Equal(2, state.Target!.GroupSources.Count);
+    }
+
+    [Fact]
     public void Effective_IsTheGlobalPolicyWhenNothingIsAssigned()
     {
         var state = CallerIdPolicies.Parse(Run(

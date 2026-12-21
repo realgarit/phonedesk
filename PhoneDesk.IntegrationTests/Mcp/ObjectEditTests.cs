@@ -256,7 +256,39 @@ public sealed class ObjectEditTests
         Assert.Equal("timeoutPrompt", stored.Field);
         Assert.Contains("\"Auf Wiederhören.\"", stored.Message, StringComparison.Ordinal);
         Assert.Contains(ObjectEdit.Assess(state, Wanted(("timeoutAction", "Voicemail"), ("timeoutTarget", "anna@contoso.com"))).WarningDetails,
-            warning => warning.Code == "storedPrompt" && warning.Message.Contains("audio file", StringComparison.Ordinal));
+            warning => warning.Code == "storedPromptAudio");
+    }
+
+    [Fact]
+    public void CallQueue_AnAudioAnnouncementLocksOnlyItsOwnAction()
+    {
+        const string AudioDisconnect = "$global:pdFakeQueue | Add-Member -NotePropertyName OverflowDisconnectAudioFilePrompt -NotePropertyValue 'audio-1' -Force";
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(AudioDisconnect, ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        Assert.True(state.Locked.ContainsKey("overflowPrompt"));
+
+        // The audio file belongs to the busy signal: an announcement for that action stays refused.
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("overflowPrompt", "Text"))).Blockers, blocker => blocker.Code == "locked");
+
+        // Shared voicemail has its own announcement, so it can be given with the new action.
+        var shared = ObjectEdit.Assess(state, Wanted(("overflowAction", "SharedVoicemail"), ("overflowTarget", GroupId), ("overflowPrompt", "Hinterlassen Sie eine Nachricht.")));
+        Assert.Empty(shared.Blockers);
+        Assert.Equal("Hinterlassen Sie eine Nachricht.", shared.Changes.Single(change => change.Key == "overflowPrompt").New);
+
+        // The page shows the announcement of the action it shows.
+        Assert.NotNull(ObjectEdit.PromptFor(state, "overflow", "DisconnectWithBusy", string.Empty).LockReason);
+        Assert.Null(ObjectEdit.PromptFor(state, "overflow", "SharedVoicemail", GroupId).LockReason);
+    }
+
+    [Fact]
+    public void CallQueue_AVoiceAppTargetOfTypeApplicationInstance_ShowsItsAnnouncement()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(
+            "$global:pdFakeQueue.TimeoutAction = 'Forward'; " +
+            "$global:pdFakeQueue.TimeoutActionTarget = [pscustomobject]@{ Id = '" + GroupId + "'; Type = 'ApplicationInstance' }; " +
+            "$global:pdFakeQueue | Add-Member -NotePropertyName TimeoutRedirectVoiceAppTextToSpeechPrompt -NotePropertyValue 'Sie werden verbunden.' -Force",
+            ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        Assert.False(state.Locked.ContainsKey("timeoutPrompt"));
+        Assert.Equal("Sie werden verbunden.", state.Values["timeoutPrompt"]);
     }
 
     [Fact]

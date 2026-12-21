@@ -84,6 +84,24 @@ public sealed class GroupMembersTests
     }
 
     [Fact]
+    public void Plan_RefusesARoleAssignableGroup()
+    {
+        var state = GroupMembers.Parse(Run(
+            "$global:pdFakeGroup | Add-Member -NotePropertyName IsAssignableToRole -NotePropertyValue $true -Force",
+            GroupMembers.GetReadCommand(SimulatedTenant.GroupId, new[] { "ben@contoso.com" })));
+        Assert.Equal("roleAssignable", state.CannotChangeCode);
+        Assert.False(GroupMembers.Assess(state, new[] { "ben@contoso.com" }, null).CanApply);
+    }
+
+    [Fact]
+    public void Plan_DoesNotRemoveAUserThatIsAlsoGivenToAdd()
+    {
+        var state = GroupMembers.Parse(Run(GroupMembers.GetReadCommand(SimulatedTenant.GroupId, new[] { "anna@contoso.com" })));
+        var plan = GroupMembers.Assess(state, new[] { " anna@contoso.com " }, new[] { "anna@contoso.com" });
+        Assert.Empty(plan.Changes);
+    }
+
+    [Fact]
     public void Plan_FindsAGuestBySignInName()
     {
         const string Guest = "gast_fabrikam.com#EXT#@contoso.onmicrosoft.com";

@@ -96,8 +96,10 @@ public static class SimulatedTenant
         function Get-MgGroup { [CmdletBinding()] param($GroupId, $Filter, [switch]$All, $Property)
             if ($GroupId -eq $global:pdFakeGroup.Id -or $Filter -eq "displayName eq 'Support Agents'") { return $global:pdFakeGroup }
             if ($Filter -eq "displayName eq 'O''Brien Team'") { return [pscustomobject]@{ Id = '44444444-dddd-0000-0000-000000000004'; DisplayName = "O'Brien Team"; GroupTypes = @(); MailEnabled = $true; SecurityEnabled = $false } }
+            if ($GroupId) { throw "Resource '$GroupId' does not exist." }
         }
         function Get-MgGroupMember { [CmdletBinding()] param($GroupId, [switch]$All)
+            if ($GroupId -ne $global:pdFakeGroup.Id) { return }
             foreach ($pdId in @($global:pdFakeMembers)) {
                 $pdUser = $global:pdFakeDirectory | Where-Object { $_.Id -eq $pdId }
                 [pscustomobject]@{ Id = $pdId; AdditionalProperties = @{ displayName = $pdUser.DisplayName; userPrincipalName = $pdUser.UserPrincipalName; '@odata.type' = '#microsoft.graph.user' } }
@@ -178,8 +180,11 @@ public static class SimulatedTenant
             if (-not $pdUser) { throw "Management object not found for identity '$Identity'." }
             return $pdUser
         }
-        function Get-CsGroupPolicyAssignment { [CmdletBinding()] param($GroupId, $PolicyType) @($global:pdClidGroups) }
+        function Get-CsGroupPolicyAssignment { [CmdletBinding()] param($GroupId, $PolicyType)
+            @($global:pdClidGroups | Where-Object { $_.PolicyType -eq $PolicyType -and (-not $GroupId -or $_.GroupId -eq $GroupId) })
+        }
         function Get-CsUserPolicyAssignment { [CmdletBinding()] param($Identity, $PolicyType)
+            if ($PolicyType -ne 'CallingLineIdentity') { return }
             $pdUser = Get-CsOnlineUser -Identity $Identity
             $pdSources = @()
             if ($global:pdClidDirect.ContainsKey($pdUser.Identity)) { $pdSources += [pscustomobject]@{ AssignmentType = 'Direct'; PolicyName = $global:pdClidDirect[$pdUser.Identity]; Reference = $null } }
@@ -204,12 +209,15 @@ public static class SimulatedTenant
             else { $global:pdClidDirect.Remove($pdUser.Identity) }
         }
         function Remove-CsGroupPolicyAssignment { [CmdletBinding()] param($GroupId, $PolicyType)
-            $pdOld = $global:pdClidGroups | Where-Object { $_.GroupId -eq $GroupId }
+            $pdOld = $global:pdClidGroups | Where-Object { $_.GroupId -eq $GroupId -and $_.PolicyType -eq $PolicyType }
             if (-not $pdOld) { throw "No assignment for group '$GroupId'." }
             [void]$global:pdClidGroups.Remove($pdOld)
             foreach ($pdItem in $global:pdClidGroups) { if ($pdItem.Priority -gt $pdOld.Priority) { $pdItem.Priority-- } }
         }
         function New-CsGroupPolicyAssignment { [CmdletBinding()] param($GroupId, $PolicyType, $PolicyName, $Rank)
+            if ($PolicyType -ne 'CallingLineIdentity') { throw "Unknown policy type '$PolicyType'." }
+            if (-not ($global:pdClidPolicies | Where-Object { $_.Identity -eq "Tag:$PolicyName" })) { throw "Policy '$PolicyName' not found." }
+            if ([int]$Rank -lt 1 -or [int]$Rank -gt $global:pdClidGroups.Count + 1) { throw "Rank $Rank is out of range." }
             if ($global:pdClidGroups | Where-Object { $_.GroupId -eq $GroupId }) { throw "The group already has a $PolicyType assignment." }
             foreach ($pdItem in $global:pdClidGroups) { if ($pdItem.Priority -ge $Rank) { $pdItem.Priority++ } }
             $global:pdClidGroups.Add([pscustomobject]@{ GroupId = $GroupId; PolicyType = $PolicyType; PolicyName = $PolicyName; Priority = [int]$Rank })

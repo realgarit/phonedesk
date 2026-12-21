@@ -34,6 +34,7 @@ namespace PhoneDesk.ViewModels
     {
         private CallerIdState? _state;
         private CallerIdPlan? _checked;
+        private bool _lastReadFailed;
         private string? _approvedState;
 
         public ObservableCollection<CallerIdPolicyRow> Policies { get; } = new();
@@ -228,7 +229,14 @@ namespace PhoneDesk.ViewModels
             }
 
             var approved = _approvedState;
-            if (!await PrepareAsync() || _checked is null || !string.Equals(approved, _approvedState, StringComparison.Ordinal))
+            var prepared = await PrepareAsync();
+            if (_lastReadFailed)
+            {
+                // The status already says why the read failed; nothing was changed.
+                return;
+            }
+
+            if (!prepared || _checked is null || !string.Equals(approved, _approvedState, StringComparison.Ordinal))
             {
                 StatusMessage = GetText(
                     UiTextKey.CallerIdChangedStatus,
@@ -372,6 +380,7 @@ namespace PhoneDesk.ViewModels
         private async Task<bool> PrepareAsync()
         {
             InvalidateCheck();
+            _lastReadFailed = false;
             if (string.IsNullOrWhiteSpace(DialogTarget))
             {
                 DialogPreview = Blocked(GetText(UiTextKey.CallerIdGiveTarget, "Give the user or the group."));
@@ -391,6 +400,7 @@ namespace PhoneDesk.ViewModels
 
             if (state is null)
             {
+                _lastReadFailed = true;
                 DialogPreview = Blocked(StatusMessage);
                 return false;
             }

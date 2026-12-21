@@ -418,7 +418,7 @@ public static class CallerIdPolicies
                 var highest = others.Count + 1;
 
                 // Teams may number ranks with gaps; a default never goes past the last place.
-                finalRank = rank ?? Math.Min(existing?.Rank ?? highest, highest);
+                finalRank = rank ?? (existing is { Rank: > 0 } ? Math.Min(existing.Rank, highest) : highest);
                 if (finalRank < 1 || finalRank > highest)
                 {
                     blockers.Add(new("rank", $"The rank must be from 1 to {highest}: {others.Count} other group(s) have a caller ID policy."));
@@ -428,7 +428,7 @@ public static class CallerIdPolicies
                     !(existing is not null && string.Equals(existing.PolicyName, policy.Name, StringComparison.OrdinalIgnoreCase) && (rank is null || existing.Rank == finalRank)))
                 {
                     var id = Guid.Parse(target.Id).ToString("D");
-                    var restoreRank = existing is null ? 0 : Math.Min(existing.Rank, highest);
+                    var restoreRank = existing is null ? 0 : existing.Rank > 0 ? Math.Min(existing.Rank, highest) : highest;
                     if (existing is not null)
                     {
                         // Teams cannot change a group assignment: the old one is removed first. Until the new

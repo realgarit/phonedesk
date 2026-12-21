@@ -214,9 +214,16 @@ public static class ObjectEdit
                 continue;
             }
 
+            // The lock of a queue announcement holds for the action it has now; another action has
+            // another announcement, so the exit decides (AssessExit).
+            if (state.Kind == EditObjectKind.CallQueue && IsPromptKey(field.Key) && state.Locked.ContainsKey(field.Key))
+            {
+                continue;
+            }
+
             if (state.Locked.TryGetValue(field.Key, out var reason))
             {
-                blockers.Add(new("locked", $"{field.Label} cannot be changed here: {reason}"));
+                blockers.Add(new("locked", $"{field.Label} cannot be changed here: {reason}", field.Key));
                 continue;
             }
 
@@ -524,7 +531,7 @@ public static class ObjectEdit
                     return type switch
                     {
                         "User" => "RedirectPerson",
-                        "ApplicationEndpoint" or "ConfigurationEndpoint" => "RedirectVoiceApp",
+                        "ApplicationEndpoint" or "ApplicationInstance" or "ConfigurationEndpoint" => "RedirectVoiceApp",
                         "Phone" => "RedirectPhoneNumber",
                         _ => null
                     };
@@ -556,14 +563,21 @@ public static class ObjectEdit
         var actionKey = exit + "Action";
         var targetKey = exit + "Target";
         var promptKey = exit + "Prompt";
+        var field = Fields(state.Kind).First(item => item.Key == promptKey);
+        var locked = state.Locked.TryGetValue(promptKey, out var lockReason);
+        var given = wanted.FirstOrDefault(pair => string.Equals(pair.Key, promptKey, StringComparison.OrdinalIgnoreCase)).Value?.Trim();
         if (!changes.Any(change => change.Key == actionKey || change.Key == targetKey || change.Key == promptKey))
         {
+            if (locked && given is not null)
+            {
+                blockers.Add(new("locked", $"{field.Label} cannot be changed here: {lockReason}", promptKey));
+            }
+
             return;
         }
 
         string Now(string key) => state.Values.TryGetValue(key, out var value) ? value : string.Empty;
         string After(string key) => changes.FirstOrDefault(change => change.Key == key)?.New ?? Now(key);
-        var field = Fields(state.Kind).First(item => item.Key == promptKey);
         var actionAfter = After(actionKey);
         var targetAfter = After(targetKey);
         if (PhoneTarget.IsNumber(targetAfter) && actionAfter is "Voicemail" or "SharedVoicemail")
@@ -573,9 +587,15 @@ public static class ObjectEdit
 
         var kindBefore = PromptKind(state, exit, Now(actionKey), Now(targetKey));
         var kindAfter = PromptKind(state, exit, actionAfter, targetAfter);
-        var locked = state.Locked.ContainsKey(promptKey);
-        var given = wanted.FirstOrDefault(pair => string.Equals(pair.Key, promptKey, StringComparison.OrdinalIgnoreCase)).Value?.Trim();
-        if (!locked && kindAfter is not null && kindAfter != kindBefore)
+        if (kindAfter is null || kindAfter == kindBefore)
+        {
+            // The same announcement as now: its lock (an audio file, a target of unknown kind) holds.
+            if (locked && given is not null)
+            {
+                blockers.Add(new("locked", $"{field.Label} cannot be changed here: {lockReason}", promptKey));
+            }
+        }
+        else
         {
             changes.RemoveAll(change => change.Key == promptKey);
             if (kindAfter == PromptKindResolvedAtRun)
@@ -608,14 +628,16 @@ public static class ObjectEdit
                         changes.Add(new EditChange(promptKey, field.Label, stored, given));
                     }
                 }
-                else if (given is null && (stored.Length > 0 || AudioPrompt(state, exit, kindAfter)))
+                else if (given is null && AudioPrompt(state, exit, kindAfter))
                 {
                     // Teams keeps one announcement per action and target kind: the new one plays what it holds already.
+                    warnings.Add(new EditWarning("storedPromptAudio", $"{field.Label}: the new action plays the audio file Teams keeps for it.", promptKey));
+                }
+                else if (given is null && stored.Length > 0)
+                {
                     warnings.Add(new EditWarning(
                         "storedPrompt",
-                        AudioPrompt(state, exit, kindAfter)
-                            ? $"{field.Label}: the new action plays the audio file Teams keeps for it."
-                            : $"{field.Label}: the new action plays the announcement Teams keeps for it: \"{stored}\". Give {promptKey} to change it.",
+                        $"{field.Label}: the new action plays the announcement Teams keeps for it: \"{stored}\". Give {promptKey} to change it.",
                         promptKey));
                 }
             }
@@ -633,6 +655,41 @@ public static class ObjectEdit
     }
 
     private static bool IsTargetKey(string key) => key.EndsWith("Target", StringComparison.Ordinal);
+
+    private static bool IsPromptKey(string key) => key is "overflowPrompt" or "timeoutPrompt";
+
+    /// <summary>The announcement an exit would play with an action and a target, as a page shows it.</summary>
+    /// <param name="Kind">The announcement kind, <see cref="PromptKindResolvedAtRun"/>, or null when it cannot be told.</param>
+    /// <param name="Text">The text Teams keeps for it (empty for a kind known only at run).</param>
+    /// <param name="LockReason">Why it cannot be changed here, or null.</param>
+    public sealed record ExitPrompt(string? Kind, string Text, string? LockReason);
+
+    /// <summary>
+    /// The announcement of a call queue exit (overflow or timeout) for the action and target a page
+    /// shows: the one of today, or, for another action or target kind, the one Teams keeps for that.
+    /// </summary>
+    public static ExitPrompt PromptFor(EditObjectState state, string exit, string action, string target)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var promptKey = exit + "Prompt";
+        string Now(string key) => state.Values.TryGetValue(key, out var value) ? value : string.Empty;
+        var typed = (target ?? string.Empty).Trim();
+        var normalized = PhoneTarget.LooksLikeNumber(typed) ? PhoneTarget.Normalize(typed) ?? typed : typed;
+        var kindNow = PromptKind(state, exit, Now(exit + "Action"), Now(exit + "Target"));
+        var kind = PromptKind(state, exit, action ?? string.Empty, normalized);
+        if (kind is null || kind == kindNow)
+        {
+            return new(kindNow, Now(promptKey), state.Locked.TryGetValue(promptKey, out var reason) ? reason : null);
+        }
+
+        if (kind == PromptKindResolvedAtRun)
+        {
+            return new(kind, string.Empty,
+                AudioPrompt(state, exit, "RedirectPerson") || AudioPrompt(state, exit, "RedirectVoiceApp") ? LockPromptAudio : null);
+        }
+
+        return new(kind, StoredPrompt(state, exit, kind), AudioPrompt(state, exit, kind) ? LockPromptAudio : null);
+    }
 
     /// <summary>
     /// An external phone number as a call target. Teams keeps it as <c>tel:+</c> and the digits of
@@ -1047,7 +1104,7 @@ public static class ObjectEdit
                     'SharedVoicemail' { 'SharedVoicemail' }
                     'Forward' {
                         if ($pdType -eq 'Phone' -or ($pdTarget -and "$($pdTarget.Id)" -match '^tel:')) { 'RedirectPhoneNumber' }
-                        elseif ($pdType -in @('ApplicationEndpoint', 'ConfigurationEndpoint')) { 'RedirectVoiceApp' }
+                        elseif ($pdType -in @('ApplicationEndpoint', 'ApplicationInstance', 'ConfigurationEndpoint')) { 'RedirectVoiceApp' }
                         elseif ($pdType -eq 'User') { 'RedirectPerson' }
                         else { '' }
                     }

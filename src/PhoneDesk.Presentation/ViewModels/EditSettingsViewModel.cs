@@ -18,13 +18,24 @@ namespace PhoneDesk.ViewModels
         public string Key { get; init; } = string.Empty;
         public string Label { get; init; } = string.Empty;
         public string Help { get; init; } = string.Empty;
-        public string Current { get; init; } = string.Empty;
         public bool IsChoice { get; init; }
         public bool IsText => !IsChoice && !IsLocked;
         public bool ShowChoice => IsChoice && !IsLocked;
         public IReadOnlyList<string> Choices { get; init; } = Array.Empty<string>();
-        public bool IsLocked { get; init; }
-        public string LockReason { get; init; } = string.Empty;
+
+        /// <summary>What the field held before the operator typed: a value that still equals it is not sent.</summary>
+        public string Baseline { get; set; } = string.Empty;
+
+        /// <summary>What the tenant holds. For a queue announcement: the one of the action the page shows.</summary>
+        [ObservableProperty]
+        private string _current = string.Empty;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(IsText), nameof(ShowChoice))]
+        private bool _isLocked;
+
+        [ObservableProperty]
+        private string _lockReason = string.Empty;
 
         [ObservableProperty]
         private string _newValue = string.Empty;
@@ -233,7 +244,7 @@ namespace PhoneDesk.ViewModels
         public void ShowForDisplay(EditObjectState state, IReadOnlyDictionary<string, string?> wanted)
         {
             Show(state, wanted);
-            ShowAssessment(ObjectEdit.Assess(state, wanted));
+            ShowAssessment(ObjectEdit.Assess(state, Wanted()));
         }
 
         private async Task<EditObjectState?> ReadAsync()
@@ -254,8 +265,10 @@ namespace PhoneDesk.ViewModels
             }
         }
 
+        /// <summary>The settings the operator changed, as the MCP tool gets them: an untouched field is not sent.</summary>
         private Dictionary<string, string?> Wanted()
-            => Fields.Where(row => !row.IsLocked).ToDictionary(row => row.Key, row => (string?)row.NewValue, StringComparer.Ordinal);
+            => Fields.Where(row => !row.IsLocked && !string.Equals(row.NewValue, row.Baseline, StringComparison.Ordinal))
+                .ToDictionary(row => row.Key, row => (string?)row.NewValue, StringComparer.Ordinal);
 
         private void Show(EditObjectState state, IReadOnlyDictionary<string, string?>? keep = null)
         {
@@ -280,10 +293,24 @@ namespace PhoneDesk.ViewModels
                     Choices = field.Type == EditFieldType.Bool ? new[] { "true", "false" } : field.Choices,
                     IsLocked = locked,
                     LockReason = LockText(reason),
+                    Baseline = current,
                     NewValue = keep is not null && keep.TryGetValue(field.Key, out var kept) && kept is not null ? kept : current
                 };
-                row.PropertyChanged += (_, _) => InvalidateCheck();
+                row.PropertyChanged += (_, args) =>
+                {
+                    InvalidateCheck();
+                    if (args.PropertyName == nameof(EditFieldRow.NewValue) && state.Kind == EditObjectKind.CallQueue && ExitOf(row.Key) is { } exit)
+                    {
+                        RefreshPrompt(exit);
+                    }
+                };
                 Fields.Add(row);
+            }
+
+            if (state.Kind == EditObjectKind.CallQueue)
+            {
+                RefreshPrompt("overflow");
+                RefreshPrompt("timeout");
             }
 
             LoadedTitle = state.Name;
@@ -323,9 +350,8 @@ namespace PhoneDesk.ViewModels
                     "sharedSchedule" => GetText(UiTextKey.EditSettingsWarningSharedSchedule, warning.Message),
                     "phoneNetwork" => GetText(UiTextKey.EditSettingsWarningPhoneNetwork, warning.Message),
                     "promptKindAtRun" => GetText(UiTextKey.EditSettingsWarningPromptKindAtRun, warning.Message, FieldValues(warning.Field)),
-                    "storedPrompt" => warning.Message.Contains("audio file", StringComparison.Ordinal)
-                        ? GetText(UiTextKey.EditSettingsWarningStoredPromptAudio, warning.Message, FieldValues(warning.Field))
-                        : GetText(UiTextKey.EditSettingsWarningStoredPrompt, warning.Message, StoredValues(warning)),
+                    "storedPromptAudio" => GetText(UiTextKey.EditSettingsWarningStoredPromptAudio, warning.Message, FieldValues(warning.Field)),
+                    "storedPrompt" => GetText(UiTextKey.EditSettingsWarningStoredPrompt, warning.Message, StoredValues(warning)),
                     _ => warning.Message
                 });
             }
@@ -343,6 +369,40 @@ namespace PhoneDesk.ViewModels
         }
 
         private string Suffix(string key) => (Kind == EditObjectKind.CallQueue ? "Cq" : "Aa") + char.ToUpperInvariant(key[0]) + key[1..];
+
+        private static string? ExitOf(string key) => key switch
+        {
+            "overflowAction" or "overflowTarget" => "overflow",
+            "timeoutAction" or "timeoutTarget" => "timeout",
+            _ => null
+        };
+
+        /// <summary>
+        /// Teams keeps one announcement per action and target kind. When the operator picks another
+        /// action or target, the announcement field shows the one Teams keeps for it (or its lock),
+        /// unless the operator typed one already.
+        /// </summary>
+        private void RefreshPrompt(string exit)
+        {
+            var prompt = Fields.FirstOrDefault(row => row.Key == exit + "Prompt");
+            if (_state is null || prompt is null)
+            {
+                return;
+            }
+
+            string Shown(string key) => Fields.FirstOrDefault(row => row.Key == key)?.NewValue
+                ?? (_state.Values.TryGetValue(key, out var value) ? value : string.Empty);
+            var view = ObjectEdit.PromptFor(_state, exit, Shown(exit + "Action"), Shown(exit + "Target"));
+            var edited = !prompt.IsLocked && !string.Equals(prompt.NewValue, prompt.Baseline, StringComparison.Ordinal);
+            prompt.IsLocked = view.LockReason is not null;
+            prompt.LockReason = LockText(view.LockReason);
+            prompt.Current = view.LockReason is null ? view.Text : string.Empty;
+            prompt.Baseline = prompt.Current;
+            if (!edited || prompt.IsLocked)
+            {
+                prompt.NewValue = prompt.Current;
+            }
+        }
 
         private Dictionary<string, object?> FieldValues(string key)
             => new() { ["field"] = key.Length == 0 ? string.Empty : LabelOf(key, key) };

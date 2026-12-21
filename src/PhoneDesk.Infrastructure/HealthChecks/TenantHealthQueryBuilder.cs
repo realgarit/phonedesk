@@ -50,6 +50,8 @@ try {
                     'ExternalPstn' { 'TransferToPhone' }
                     'ApplicationEndpoint' { 'TransferToVoiceApp' }
                     'ConfigurationEndpoint' { 'TransferToVoiceApp' }
+                    'OrganizationalAutoAttendant' { 'TransferToVoiceApp' }
+                    'HuntGroup' { 'TransferToVoiceApp' }
                     default { 'TransferOther' }
                 }
             }

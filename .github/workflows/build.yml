@@ -40,7 +40,7 @@ jobs:
     - name: Create or update release pull request
       id: release
       if: github.event_name != 'workflow_dispatch' || inputs.release_tag == ''
-      uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
       with:
         # GITHUB_TOKEN cannot create a release tag once the release range modifies workflow files
         # ("Resource not accessible by integration" on create-a-reference, 3.34.3), and its

@@ -72,6 +72,10 @@ public sealed class ReadOnlyScriptCheckTests
             { "auto attendant settings", ObjectEdit.GetReadCommand(EditObjectKind.AutoAttendant, AaId) },
             { "phone numbers", PhoneNumbers.GetListCommand("4144", "unassigned") },
             { "phone number check", PhoneNumbers.GetCheckCommand(TestShared.SimulatedTenant.AnnaNumber, TestShared.SimulatedTenant.Ben) },
+            { "group members", GroupMembers.GetReadCommand("Support Agents", new[] { "ben@contoso.com" }) },
+            { "caller ID policies", CallerIdPolicies.GetReadCommand() },
+            { "caller ID of a user", CallerIdPolicies.GetReadCommand(CallerIdPolicies.User, "anna@contoso.com") },
+            { "caller ID of a group", CallerIdPolicies.GetReadCommand(CallerIdPolicies.Group, "O'Brien Team") },
             { "migration: auto attendants", MigrationExport.GetReadAutoAttendantsCommand() },
             { "migration: call queues", MigrationExport.GetReadCallQueuesCommand() },
             { "migration: schedules", MigrationExport.GetReadSchedulesCommand() },
@@ -156,6 +160,16 @@ public sealed class ReadOnlyScriptCheckTests
         var attendant = ObjectEdit.Parse(EditObjectKind.AutoAttendant, McpHolidayCallHandlingTests.RunPowerShell(
             TestShared.SimulatedTenant.Teams, ObjectEdit.GetReadCommand(EditObjectKind.AutoAttendant, TestShared.SimulatedTenant.AttendantName)));
         scripts.Add("edit auto attendant", ObjectEdit.GetApplyCommand(ObjectEdit.Assess(attendant, new Dictionary<string, string?> { ["businessHours"] = "Mon 08:00-17:00" })));
+
+        var group = GroupMembers.Parse(McpHolidayCallHandlingTests.RunPowerShell(
+            TestShared.SimulatedTenant.GroupTenant, GroupMembers.GetReadCommand(TestShared.SimulatedTenant.GroupId, new[] { "ben@contoso.com" })));
+        scripts.Add("group members", GroupMembers.GetApplyCommand(GroupMembers.Assess(group, new[] { "ben@contoso.com" }, new[] { "anna@contoso.com" })));
+        var callerIdUser = CallerIdPolicies.Parse(McpHolidayCallHandlingTests.RunPowerShell(
+            TestShared.SimulatedTenant.CallerIdTenant, CallerIdPolicies.GetReadCommand(CallerIdPolicies.User, "anna@contoso.com")));
+        scripts.Add("caller ID of a user", CallerIdPolicies.GetApplyCommand(CallerIdPolicies.Assess(callerIdUser, "Anonym")));
+        var callerIdGroup = CallerIdPolicies.Parse(McpHolidayCallHandlingTests.RunPowerShell(
+            TestShared.SimulatedTenant.CallerIdTenant, CallerIdPolicies.GetReadCommand(CallerIdPolicies.Group, TestShared.SimulatedTenant.GroupId)));
+        scripts.Add("caller ID of a group", CallerIdPolicies.GetApplyCommand(CallerIdPolicies.Assess(callerIdGroup, "Anonym")));
 
         var number = PhoneNumbers.ParseCheck(McpHolidayCallHandlingTests.RunPowerShell(
             TestShared.SimulatedTenant.PhoneTenant, PhoneNumbers.GetCheckCommand(TestShared.SimulatedTenant.AnnaNumber, TestShared.SimulatedTenant.Ben)));

@@ -149,6 +149,236 @@ public sealed class ObjectEditTests
         Assert.Equal("Willkommen", after.Values["greetingText"]);
     }
 
+    [Theory]
+    [InlineData("+41 44 123 45 67", "tel:+41441234567")]
+    [InlineData("0041-44-123.45.67", "tel:+41441234567")]
+    [InlineData("tel:+41441234567", "tel:+41441234567")]
+    [InlineData("TEL:+1 (425) 555-0100", "tel:+14255550100")]
+    [InlineData("044 123 45 67", null)]
+    [InlineData("+0441234567", null)]
+    [InlineData("+41 44 12x", null)]
+    public void PhoneTarget_IsKeptAsTeamsKeepsIt(string text, string? expected)
+        => Assert.Equal(expected, ObjectEdit.PhoneTarget.Normalize(text));
+
+    [Theory]
+    [InlineData("+41 44 123 45 67", true)]
+    [InlineData("044 123 45 67", true)]
+    [InlineData("0041-44-123.45.67", true)]
+    [InlineData("tel:+41441234567", true)]
+    [InlineData("22222222-bbbb-0000-0000-000000000002", false)]
+    [InlineData("1stline@contoso.com", false)]
+    [InlineData("anna@contoso.com", false)]
+    public void PhoneTarget_TellsANumberFromAnAccount(string text, bool number)
+        => Assert.Equal(number, ObjectEdit.PhoneTarget.LooksLikeNumber(text));
+
+    [Fact]
+    public void CallQueue_ForwardsToAnExternalNumberWithItsAnnouncement()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        Assert.Equal(string.Empty, state.Values["overflowPrompt"]);
+
+        var assessment = ObjectEdit.Assess(state, Wanted(
+            ("overflowAction", "Forward"), ("overflowTarget", "+41 44 123 45 67"), ("overflowPrompt", "Sie werden mit dem Pikett verbunden.")));
+        Assert.Empty(assessment.Blockers);
+        Assert.Equal(new[] { "overflowAction", "overflowPrompt", "overflowTarget" }, assessment.Changes.Select(change => change.Key));
+        Assert.Equal("tel:+41441234567", assessment.Changes.Single(change => change.Key == "overflowTarget").New);
+        // The way to the phone network is not checked: the warning says so.
+        Assert.Contains(assessment.Warnings, warning => warning.Contains("phone network", StringComparison.Ordinal));
+        // Action, target and announcement are one step.
+        Assert.Equal(new[] { "overflowAction" }, ObjectEdit.Steps(assessment));
+
+        var script = ObjectEdit.GetApplyCommand(assessment);
+        Parser.ParseInput(script, out _, out var errors);
+        Assert.Empty(errors);
+        var output = Run(script, "Write-Host ('CALLS: ' + (($global:pdFakeQueueCalls | ForEach-Object { $_ -join ',' }) -join ' / '))", ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId));
+
+        Assert.All(ObjectEdit.ParseOutcome(assessment, output), outcome => Assert.True(outcome.Saved, outcome.Message));
+        // The number went as it is, without an account lookup, and the announcement of a forward to a number was written.
+        Assert.Contains("CALLS: OverflowAction,OverflowActionTarget,OverflowRedirectPhoneNumberTextToSpeechPrompt", output);
+        Assert.DoesNotContain(ObjectEdit.TargetMarker, output);
+        var after = ObjectEdit.Parse(EditObjectKind.CallQueue, output);
+        Assert.Equal("tel:+41441234567", after.Values["overflowTarget"]);
+        Assert.Equal("Sie werden mit dem Pikett verbunden.", after.Values["overflowPrompt"]);
+        Assert.Equal("Phone", after.Scope["overflowTargetType"]);
+        Assert.Empty(ObjectEdit.NotAsWanted(assessment, after, output));
+    }
+
+    private const string TimeoutToNumber =
+        "$global:pdFakeQueue.TimeoutAction = 'Forward'; " +
+        "$global:pdFakeQueue.TimeoutActionTarget = [pscustomobject]@{ Id = 'tel:+41441234567'; Type = 'Phone' }; " +
+        "$global:pdFakeQueue | Add-Member -NotePropertyName TimeoutRedirectPhoneNumberTextToSpeechPrompt -NotePropertyValue 'Bitte warten.' -Force; " +
+        "$global:pdFakeQueue | Add-Member -NotePropertyName TimeoutDisconnectTextToSpeechPrompt -NotePropertyValue 'Auf Wiederhören.' -Force; " +
+        "$global:pdFakeQueue | Add-Member -NotePropertyName TimeoutRedirectVoicemailAudioFilePrompt -NotePropertyValue 'audio-1' -Force";
+
+    [Fact]
+    public void CallQueue_AnnouncementOnly_SendsActionAndTargetAgainButNoOtherAnnouncement()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(TimeoutToNumber, ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        Assert.Equal("Bitte warten.", state.Values["timeoutPrompt"]);
+
+        var assessment = ObjectEdit.Assess(state, Wanted(("timeoutPrompt", "Einen Moment bitte."), ("timeoutTarget", "tel:+41441234567")));
+        Assert.Equal("timeoutPrompt", Assert.Single(assessment.Changes).Key);
+        var output = Run(TimeoutToNumber, ObjectEdit.GetApplyCommand(assessment),
+            "Write-Host ('CALLS: ' + (($global:pdFakeQueueCalls | ForEach-Object { $_ -join ',' }) -join ' / '))",
+            ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId));
+        Assert.Contains("CALLS: TimeoutAction,TimeoutActionTarget,TimeoutRedirectPhoneNumberTextToSpeechPrompt", output);
+        Assert.Equal("Einen Moment bitte.", ObjectEdit.Parse(EditObjectKind.CallQueue, output).Values["timeoutPrompt"]);
+
+        // A change of the target alone sends no announcement, so none is overwritten or cleared.
+        var target = ObjectEdit.Assess(state, Wanted(("timeoutTarget", "+41 44 999 99 99")));
+        var targetOutput = Run(TimeoutToNumber, ObjectEdit.GetApplyCommand(target), "Write-Host ('CALLS: ' + (($global:pdFakeQueueCalls | ForEach-Object { $_ -join ',' }) -join ' / '))");
+        Assert.Equal("CALLS: TimeoutAction,TimeoutActionTarget", CallsLine(targetOutput));
+    }
+
+    [Fact]
+    public void CallQueue_AnotherAction_ComparesWithTheAnnouncementTeamsKeepsForIt()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(TimeoutToNumber, ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+
+        // The desktop page sends the announcement it shows. For Disconnect Teams keeps another one:
+        // the plan lists the change from that one, so nothing is written unseen.
+        var carried = ObjectEdit.Assess(state, Wanted(("timeoutAction", "Disconnect"), ("timeoutTarget", ""), ("timeoutPrompt", "Bitte warten.")));
+        var change = carried.Changes.Single(item => item.Key == "timeoutPrompt");
+        Assert.Equal("Auf Wiederhören.", change.Old);
+        Assert.Equal("Bitte warten.", change.New);
+
+        // The stored text of the new action is kept when it is given.
+        var kept = ObjectEdit.Assess(state, Wanted(("timeoutAction", "Disconnect"), ("timeoutPrompt", "Auf Wiederhören.")));
+        Assert.DoesNotContain(kept.Changes, item => item.Key == "timeoutPrompt");
+        Assert.Contains("\"timeoutPromptSend\":\"false\"", DecodedValues(ObjectEdit.GetApplyCommand(kept)));
+
+        // The new action has an audio announcement: a text cannot replace it here.
+        var audio = ObjectEdit.Assess(state, Wanted(("timeoutAction", "Voicemail"), ("timeoutTarget", "anna@contoso.com"), ("timeoutPrompt", "Text")));
+        Assert.Contains(audio.Blockers, blocker => blocker.Code == "promptAudio");
+
+        // A new action with no announcement given plays what Teams keeps for it: the plan says what.
+        var stored = Assert.Single(ObjectEdit.Assess(state, Wanted(("timeoutAction", "Disconnect"), ("timeoutTarget", ""))).WarningDetails, warning => warning.Code == "storedPrompt");
+        Assert.Equal("timeoutPrompt", stored.Field);
+        Assert.Contains("\"Auf Wiederhören.\"", stored.Message, StringComparison.Ordinal);
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("timeoutAction", "Voicemail"), ("timeoutTarget", "anna@contoso.com"))).WarningDetails,
+            warning => warning.Code == "storedPromptAudio");
+    }
+
+    [Fact]
+    public void CallQueue_AnAudioAnnouncementLocksOnlyItsOwnAction()
+    {
+        const string AudioDisconnect = "$global:pdFakeQueue | Add-Member -NotePropertyName OverflowDisconnectAudioFilePrompt -NotePropertyValue 'audio-1' -Force";
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(AudioDisconnect, ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        Assert.True(state.Locked.ContainsKey("overflowPrompt"));
+
+        // The audio file belongs to the busy signal: an announcement for that action stays refused.
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("overflowPrompt", "Text"))).Blockers, blocker => blocker.Code == "locked");
+
+        // Shared voicemail has its own announcement, so it can be given with the new action.
+        var shared = ObjectEdit.Assess(state, Wanted(("overflowAction", "SharedVoicemail"), ("overflowTarget", GroupId), ("overflowPrompt", "Hinterlassen Sie eine Nachricht.")));
+        Assert.Empty(shared.Blockers);
+        Assert.Equal("Hinterlassen Sie eine Nachricht.", shared.Changes.Single(change => change.Key == "overflowPrompt").New);
+
+        // The page shows the announcement of the action it shows.
+        Assert.NotNull(ObjectEdit.PromptFor(state, "overflow", "DisconnectWithBusy", string.Empty).LockReason);
+        Assert.Null(ObjectEdit.PromptFor(state, "overflow", "SharedVoicemail", GroupId).LockReason);
+    }
+
+    [Fact]
+    public void CallQueue_AVoiceAppTargetOfTypeApplicationInstance_ShowsItsAnnouncement()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(
+            "$global:pdFakeQueue.TimeoutAction = 'Forward'; " +
+            "$global:pdFakeQueue.TimeoutActionTarget = [pscustomobject]@{ Id = '" + GroupId + "'; Type = 'ApplicationInstance' }; " +
+            "$global:pdFakeQueue | Add-Member -NotePropertyName TimeoutRedirectVoiceAppTextToSpeechPrompt -NotePropertyValue 'Sie werden verbunden.' -Force",
+            ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        Assert.False(state.Locked.ContainsKey("timeoutPrompt"));
+        Assert.Equal("Sie werden verbunden.", state.Values["timeoutPrompt"]);
+    }
+
+    [Fact]
+    public void CallQueue_ForwardToANewAccount_IsRefusedWhenTheAnnouncementForAPersonIsAnAudioFile()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(
+            TimeoutToNumber + "; $global:pdFakeQueue | Add-Member -NotePropertyName TimeoutRedirectPersonAudioFilePrompt -NotePropertyValue 'audio-2' -Force",
+            ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("timeoutTarget", "anna@contoso.com"), ("timeoutPrompt", "Text"))).Blockers,
+            blocker => blocker.Code == "promptAudio");
+        // Without an announcement the forward itself is fine.
+        Assert.Empty(ObjectEdit.Assess(state, Wanted(("timeoutTarget", "anna@contoso.com"))).Blockers);
+    }
+
+    [Fact]
+    public void CallQueue_RefusesWhatTeamsWouldRefuse()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("overflowAction", "SharedVoicemail"), ("overflowTarget", GroupId))).Blockers,
+            blocker => blocker.Code == "announcementMissing");
+        Assert.Empty(ObjectEdit.Assess(state, Wanted(("overflowAction", "SharedVoicemail"), ("overflowTarget", GroupId), ("overflowPrompt", "Hinterlassen Sie eine Nachricht."))).Blockers);
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("overflowAction", "Voicemail"), ("overflowTarget", "+41441234567"))).Blockers,
+            blocker => blocker.Code == "targetKind");
+        Assert.Contains(ObjectEdit.Assess(state, Wanted(("overflowAction", "Forward"), ("overflowTarget", "044 123 45 67"))).Blockers,
+            blocker => blocker.Code == "phoneNumber" && blocker.Field == "overflowTarget" && blocker.Message.Contains("international form", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("22222222-bbbb-0000-0000-000000000002")]
+    [InlineData("4f1c2d3e-1111-2222-3333-444444444444")]
+    [InlineData("1stline@contoso.com")]
+    public void CallQueue_TakesAnObjectIdOrSignInNameThatStartsWithADigit(string target)
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        var forward = ObjectEdit.Assess(state, Wanted(("overflowAction", "Forward"), ("overflowTarget", target)));
+        Assert.Empty(forward.Blockers);
+        Assert.Equal(target, forward.Changes.Single(change => change.Key == "overflowTarget").New);
+        Assert.Empty(ObjectEdit.Assess(state, Wanted(("overflowAction", "SharedVoicemail"), ("overflowTarget", target), ("overflowPrompt", "Hinterlassen Sie eine Nachricht."))).Blockers);
+    }
+
+    [Fact]
+    public void CallQueue_ForwardToAPerson_WritesTheAnnouncementForAPerson()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.CallQueue, Run(ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId)));
+        var assessment = ObjectEdit.Assess(state, Wanted(("timeoutAction", "Forward"), ("timeoutTarget", "anna@contoso.com"), ("timeoutPrompt", "Ich verbinde mit Anna.")));
+        Assert.Empty(assessment.Blockers);
+        // Person or voice app is known when the script looks the account up; the plan says so.
+        Assert.Contains(assessment.Warnings, warning => warning.Contains("known when the change runs", StringComparison.Ordinal));
+
+        var output = Run(ObjectEdit.GetApplyCommand(assessment),
+            "Write-Host ('CALLS: ' + (($global:pdFakeQueueCalls | ForEach-Object { $_ -join ',' }) -join ' / '))",
+            ObjectEdit.GetReadCommand(EditObjectKind.CallQueue, QueueId));
+        Assert.Contains("TimeoutRedirectPersonTextToSpeechPrompt", output);
+        var after = ObjectEdit.Parse(EditObjectKind.CallQueue, output);
+        Assert.Equal("Ich verbinde mit Anna.", after.Values["timeoutPrompt"]);
+        Assert.Empty(ObjectEdit.NotAsWanted(assessment, after, output));
+    }
+
+    [Fact]
+    public void AutoAttendant_TransfersToAnExternalNumber()
+    {
+        var state = ObjectEdit.Parse(EditObjectKind.AutoAttendant, Run(ObjectEdit.GetReadCommand(EditObjectKind.AutoAttendant, AttendantId)));
+        var assessment = ObjectEdit.Assess(state, Wanted(("afterHoursAction", "Transfer"), ("afterHoursTarget", "0041 79 123 45 67")));
+        Assert.Empty(assessment.Blockers);
+        Assert.Contains(assessment.Warnings, warning => warning.Contains("phone network", StringComparison.Ordinal));
+
+        var output = Run(ObjectEdit.GetApplyCommand(assessment),
+            "Write-Host ('TYPE: ' + $global:pdFakeAttendant.CallFlows[0].Menu.MenuOptions[0].CallTarget.Type)",
+            ObjectEdit.GetReadCommand(EditObjectKind.AutoAttendant, AttendantId));
+        Assert.All(ObjectEdit.ParseOutcome(assessment, output), outcome => Assert.True(outcome.Saved, outcome.Message));
+        Assert.Contains("TYPE: ExternalPstn", output);
+        var after = ObjectEdit.Parse(EditObjectKind.AutoAttendant, output);
+        Assert.Equal("tel:+41791234567", after.Values["afterHoursTarget"]);
+        Assert.Empty(ObjectEdit.NotAsWanted(assessment, after, output));
+
+        // The number read back in another form is no change, and does not block another setting.
+        var again = ObjectEdit.Assess(after, Wanted(("afterHoursTarget", "TEL:+41791234567"), ("timeZone", "UTC")));
+        Assert.Equal("timeZone", Assert.Single(again.Changes).Key);
+    }
+
+    private static string CallsLine(string output)
+        => output.Split('\n').Select(line => line.Trim()).Last(line => line.StartsWith("CALLS: ", StringComparison.Ordinal));
+
+    private static string DecodedValues(string script)
+    {
+        var start = script.IndexOf("FromBase64String('", StringComparison.Ordinal) + "FromBase64String('".Length;
+        return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(script[start..script.IndexOf('\'', start)]));
+    }
+
     [Fact]
     public void AutoAttendant_ApprovalHoldsOnlyForTheScheduleAndItsUsersThatWereChecked()
     {

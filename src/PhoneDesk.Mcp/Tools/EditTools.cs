@@ -31,7 +31,7 @@ internal sealed class EditTools
     }
 
     [McpServerTool(Name = "get_call_queue_settings", ReadOnly = true, Idempotent = true, OpenWorld = true)]
-    [Description("Reads the settings of one call queue that edit_call_queue can change, with their current values: routing method, agent alert time, language, greeting text, opt-out, presence-based routing, conference mode, agent groups, and the overflow and timeout thresholds, actions and targets. Each setting has its key, type, the allowed values or range, and a note when it cannot be changed here (a greeting that is an audio file). Read-only.")]
+    [Description("Reads the settings of one call queue that edit_call_queue can change, with their current values: routing method, agent alert time, language, greeting text, opt-out, presence-based routing, conference mode, agent groups, and the overflow and timeout thresholds, actions, announcements and targets (an external number reads as tel:+...). Each setting has its key, type, the allowed values or range, and a note when it cannot be changed here (a greeting or announcement that is an audio file). The announcement shown is the one of the current action; Teams keeps one per action and kind of target. Read-only.")]
     public Task<string> GetCallQueueSettings(
         [Description(ObjectDescription)] string callQueue,
         CancellationToken cancellationToken = default)
@@ -45,7 +45,7 @@ internal sealed class EditTools
         => McpJson.RunAsync(async () => View(await ReadAsync(EditObjectKind.AutoAttendant, autoAttendant, cancellationToken)));
 
     [McpServerTool(Name = "edit_call_queue", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
-    [Description("Changes settings of a call queue that exists." + EditNote + " Settings: routingMethod, agentAlertTime, language, greetingText, allowOptOut, presenceBasedRouting, conferenceMode, agentGroups (group object IDs, comma-separated), overflowThreshold, overflowAction with overflowTarget, timeoutThreshold, timeoutAction with timeoutTarget. A target is a sign-in name or an object ID.")]
+    [Description("Changes settings of a call queue that exists." + EditNote + " Settings: routingMethod, agentAlertTime, language, greetingText, allowOptOut, presenceBasedRouting, conferenceMode, agentGroups (group object IDs, comma-separated), overflowThreshold, overflowAction with overflowTarget and overflowPrompt, timeoutThreshold, timeoutAction with timeoutTarget and timeoutPrompt. A target is a sign-in name, an object ID, or for Forward an external phone number in international form (+41 44 123 45 67, saved as tel:+41441234567). overflowPrompt/timeoutPrompt is the spoken announcement before the action; when the action or the kind of target changes, the plan compares with the announcement Teams keeps for the new one and lists it, and an announcement is sent only when it is a listed change. SharedVoicemail needs an announcement. A transfer to a phone number needs a way to the phone network on the queue's resource account; the plan warns, nothing checks it.")]
     public Task<string> EditCallQueue(
         [Description(ObjectDescription)] string callQueue,
         [Description(ChangesDescription)] Dictionary<string, string> changes,
@@ -54,7 +54,7 @@ internal sealed class EditTools
         => McpJson.RunAsync(() => EditAsync(EditObjectKind.CallQueue, callQueue, changes, planId, cancellationToken));
 
     [McpServerTool(Name = "edit_auto_attendant", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
-    [Description("Changes settings of an auto attendant that exists." + EditNote + " Settings: language, timeZone, greetingText, defaultAction (Disconnect or Transfer) with defaultTarget, businessHours, afterHoursGreetingText, afterHoursAction with afterHoursTarget. The opening hours are stored in a schedule; when get_auto_attendant_settings says it is shared, the new hours apply to every auto attendant that uses it, so tell the user. A menu with keys is not changed by this tool.")]
+    [Description("Changes settings of an auto attendant that exists." + EditNote + " Settings: language, timeZone, greetingText, defaultAction (Disconnect or Transfer) with defaultTarget, businessHours, afterHoursGreetingText, afterHoursAction with afterHoursTarget. The opening hours are stored in a schedule; when get_auto_attendant_settings says it is shared, the new hours apply to every auto attendant that uses it, so tell the user. A target is a sign-in name, an object ID, or an external phone number in international form (+41 44 123 45 67), which is saved as an ExternalPstn target (tel:+41441234567); such a transfer needs a way to the phone network on the auto attendant's resource account, which the plan warns about. A menu with keys is not changed by this tool.")]
     public Task<string> EditAutoAttendant(
         [Description(ObjectDescription)] string autoAttendant,
         [Description(ChangesDescription)] Dictionary<string, string> changes,

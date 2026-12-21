@@ -33,6 +33,48 @@ namespace PhoneDesk.Tests
         }
 
         [Fact]
+        public async Task DesktopPage_AnnouncementFollowsTheActionAndIsSentOnlyWhenChanged()
+        {
+            using var tenant = new SimulatedTenantPowerShell(SimulatedTenant.Teams + Environment.NewLine +
+                "$global:pdFakeQueue | Add-Member -NotePropertyName OverflowDisconnectAudioFilePrompt -NotePropertyValue 'audio-1' -Force" + Environment.NewLine +
+                "$global:pdFakeQueue.TimeoutAction = 'Forward'; $global:pdFakeQueue.TimeoutActionTarget = [pscustomobject]@{ Id = 'eeeeeeee-1111-2222-3333-444444444444'; Type = 'User' }" + Environment.NewLine +
+                "$global:pdFakeQueue | Add-Member -NotePropertyName TimeoutRedirectPersonTextToSpeechPrompt -NotePropertyValue 'Ich verbinde mit Anna.' -Force" + Environment.NewLine +
+                "$global:pdFakeQueue | Add-Member -NotePropertyName TimeoutRedirectVoiceAppAudioFilePrompt -NotePropertyValue 'audio-2' -Force");
+            var harness = new ViewModelTestHarness();
+            var page = new EditSettingsViewModel(
+                tenant, harness.PowerShellCommandService.Object, harness.LoggingService.Object,
+                harness.SessionManager.Object, harness.NavigationService.Object, harness.ErrorHandlingService.Object,
+                harness.ValidationService.Object, harness.SharedStateService.Object, harness.DialogService.Object,
+                translationService: harness.TranslationService);
+            page.KindIndex = 0;
+            page.ObjectName = SimulatedTenant.QueueName;
+            await page.LoadCommand.ExecuteAsync(null);
+            EditFieldRow Row(string key) => page.Fields.Single(field => field.Key == key);
+
+            // A new target alone sends no announcement, and the audio file of a voice app does not block it.
+            Row("timeoutTarget").NewValue = "carla@contoso.com";
+            page.CheckCommand.Execute(null);
+            Assert.True(page.CanApply, page.Summary);
+            Assert.DoesNotContain("Ich verbinde mit Anna.", page.Summary);
+            Row("timeoutTarget").NewValue = Row("timeoutTarget").Current;
+
+            // The busy signal plays an audio file; shared voicemail has its own announcement, which can be typed.
+            Assert.True(Row("overflowPrompt").IsLocked);
+            Row("overflowAction").NewValue = "SharedVoicemail";
+            Row("overflowTarget").NewValue = "dddddddd-1111-2222-3333-444444444444";
+            Assert.False(Row("overflowPrompt").IsLocked);
+            Row("overflowPrompt").NewValue = "Hinterlassen Sie eine Nachricht.";
+            page.CheckCommand.Execute(null);
+            Assert.True(page.CanApply, page.Summary);
+            await page.ApplyCommand.ExecuteAsync(null);
+            Assert.Equal("Hinterlassen Sie eine Nachricht.", Row("overflowPrompt").Current);
+
+            // Back to the busy signal: its audio file locks the field again.
+            Row("overflowAction").NewValue = "DisconnectWithBusy";
+            Assert.True(Row("overflowPrompt").IsLocked);
+        }
+
+        [Fact]
         public async Task DesktopPhoneNumbersPage_LeavesTheInventoryInTheStateTheMcpToolsLeave()
         {
             using var tenant = new SimulatedTenantPowerShell(SimulatedTenant.PhoneTenant);
@@ -59,6 +101,68 @@ namespace PhoneDesk.Tests
             await page.ApplyCommand.ExecuteAsync(null);
 
             await SimulatedTenant.AssertExpectedPhoneStateAsync(tenant, Cancellation);
+        }
+
+        [Fact]
+        public async Task DesktopGroupMembersDialog_LeavesTheGroupInTheStateTheMcpToolsLeave()
+        {
+            using var tenant = new SimulatedTenantPowerShell(SimulatedTenant.GroupTenant);
+            var harness = new ViewModelTestHarness();
+            var page = new M365GroupsViewModel(
+                tenant, harness.PowerShellCommandService.Object, harness.LoggingService.Object,
+                harness.SessionManager.Object, harness.NavigationService.Object, harness.ErrorHandlingService.Object,
+                harness.ValidationService.Object, harness.SharedStateService.Object, harness.DialogService.Object,
+                translationService: harness.TranslationService);
+
+            await page.OpenMembersCommand.ExecuteAsync(null);
+            page.MembersGroup = SimulatedTenant.GroupName;
+            await page.LoadMembersCommand.ExecuteAsync(null);
+            Assert.True(page.MembersLoaded, page.MembersStatus);
+            foreach (var row in page.MemberRows.Where(row => SimulatedTenant.GroupRemove.Contains(row.UserPrincipalName, StringComparer.OrdinalIgnoreCase)))
+            {
+                row.Remove = true;
+            }
+
+            page.MembersToAdd = string.Join(Environment.NewLine, SimulatedTenant.GroupAdd);
+            await page.CheckMembersCommand.ExecuteAsync(null);
+            Assert.True(page.CanApplyMembers, page.MembersSummary + " " + page.MembersStatus);
+            await page.ApplyMembersCommand.ExecuteAsync(null);
+
+            await SimulatedTenant.AssertExpectedGroupStateAsync(tenant, Cancellation);
+        }
+
+        [Fact]
+        public async Task DesktopCallerIdPage_LeavesTheAssignmentsInTheStateTheMcpToolsLeave()
+        {
+            using var tenant = new SimulatedTenantPowerShell(SimulatedTenant.CallerIdTenant);
+            var harness = new ViewModelTestHarness();
+            var page = new CallerIdViewModel(
+                tenant, harness.PowerShellCommandService.Object, harness.LoggingService.Object,
+                harness.SessionManager.Object, harness.NavigationService.Object, harness.ErrorHandlingService.Object,
+                harness.ValidationService.Object, harness.SharedStateService.Object, harness.DialogService.Object,
+                translationService: harness.TranslationService);
+
+            await page.LoadCommand.ExecuteAsync(null);
+            Assert.Equal(5, page.Policies.Count);
+            Assert.True(page.HasFindings, page.StatusMessage);
+
+            foreach (var (kind, target, policy, rank) in SimulatedTenant.CallerIdChanges)
+            {
+                page.OpenAssignCommand.Execute(null);
+                page.TargetKindIndex = kind == "group" ? 1 : 0;
+                page.DialogTarget = target;
+                page.PolicyIndex = policy.Length == 0 ? 0 : page.PolicyChoices.IndexOf(policy);
+                page.DialogRank = rank?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+                await page.CheckCommand.ExecuteAsync(null);
+                Assert.True(page.CanApply, page.DialogPreview + " " + page.StatusMessage);
+                await page.ApplyCommand.ExecuteAsync(null);
+            }
+
+            await SimulatedTenant.AssertExpectedCallerIdStateAsync(tenant, Cancellation);
+
+            page.EffectiveUser = "anna@contoso.com";
+            await page.ShowEffectiveCommand.ExecuteAsync(null);
+            Assert.Contains("Hotline", page.EffectiveResult);
         }
 
         [Fact]

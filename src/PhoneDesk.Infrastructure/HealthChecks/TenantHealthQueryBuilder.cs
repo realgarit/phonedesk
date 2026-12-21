@@ -39,7 +39,26 @@ try {
             $attendant.CallHandlingAssociations |
                 Where-Object { $_.Type -eq 'AfterHours' }
         ).Count -gt 0
-        Write-Host (""HEALTH_AA: {0}|{1}"" -f $attendant.Identity, $hasAfterHours)
+        # How the default call flow answers: one automatic option that transfers (with the kind of
+        # target), one that hangs up, a menu with keys, or other.
+        $options = @($attendant.DefaultCallFlow.Menu.MenuOptions | Where-Object { $_ })
+        $routing = 'Other'
+        if ($options.Count -eq 1 -and ""$($options[0].DtmfResponse)"" -eq 'Automatic') {
+            if (""$($options[0].Action)"" -eq 'TransferCallToTarget') {
+                $routing = switch (""$($options[0].CallTarget.Type)"") {
+                    'User' { 'TransferToPerson' }
+                    'ExternalPstn' { 'TransferToPhone' }
+                    'ApplicationEndpoint' { 'TransferToVoiceApp' }
+                    'ConfigurationEndpoint' { 'TransferToVoiceApp' }
+                    'OrganizationalAutoAttendant' { 'TransferToVoiceApp' }
+                    'HuntGroup' { 'TransferToVoiceApp' }
+                    default { 'TransferOther' }
+                }
+            }
+            elseif (""$($options[0].Action)"" -eq 'DisconnectCall') { $routing = 'Disconnect' }
+        }
+        elseif ($options.Count -gt 0) { $routing = 'Menu' }
+        Write-Host (""HEALTH_AA: {0}|{1}|{2}"" -f $attendant.Identity, $hasAfterHours, $routing)
     }
     Write-Host ""HEALTH_AA_END""
 

@@ -16,6 +16,7 @@ with the app; there is nothing extra to download.
 | Session | `session_status`, `check_modules`, `connect_teams`, `connect_graph`, `disconnect` |
 | Configuration (local) | `configuration_get`, `configuration_options`, `configuration_update`, `configuration_replace`, `configuration_reset`, `configuration_export`, `configuration_import`, `swiss_holidays`, `swiss_holidays_apply`, `public_holidays`, `public_holidays_apply`, `import_holiday_calendar` |
 | Read the tenant | `tenant_overview`, `list_auto_attendants`, `list_call_queues`, `list_resource_accounts`, `list_m365_groups`, `tenant_details`, `audit_history` |
+| Groups and caller ID | `list_group_members`, `change_group_members`, `list_caller_id_policies`, `caller_id_effective_policy`, `assign_caller_id_policy` |
 | Health check | `run_health_check`, `health_rules`, `health_rule_set`, `health_finding_set_suppressed` |
 | Backup and comparison | `backup_tenant`, `list_backups`, `compare_with_backup`, `created_objects` |
 | Migration to another tenant | `export_migration_package`, `import_migration_package` |
@@ -207,20 +208,42 @@ with their current values, allowed values and ranges. `edit_call_queue` and `edi
 take a map of setting to new value:
 
 - Call queue: routing method, agent alert time, language, greeting text, opt-out, presence-based
-  routing, conference mode, agent groups, and the overflow and timeout thresholds, actions and targets.
+  routing, conference mode, agent groups, and the overflow and timeout thresholds, actions,
+  announcements (`overflowPrompt`, `timeoutPrompt`) and targets.
 - Auto attendant: language, time zone, greeting text and action with target in opening hours, the
   opening hours (`Mon 08:00-12:00,13:00-17:00; Sat closed`), and greeting text and action after hours.
+
+A target can be an external phone number in international form (`+41 44 123 45 67`, `0041…` or
+`tel:+41…`). It is saved as Teams keeps it, `tel:+41441234567`: for a call queue with `Forward`, for an
+auto attendant as an `ExternalPstn` transfer. A number with `Voicemail` or `SharedVoicemail` is refused.
+The call then leaves through the resource account of the queue or auto attendant, which needs a way to the
+phone network (a Calling Plan or Operator Connect number, or a voice routing policy for Direct Routing).
+Nothing checks that; the plan warns, and a test call shows it.
+
+The announcement of a queue exit is what callers hear before the overflow or timeout action. Teams keeps
+one text per action and kind of target (hang up, forward to a person, to a call queue or auto attendant,
+to a phone number, to voicemail, to a shared voicemail). The settings show the one of the current action.
+When the action or the kind of target changes, the plan compares the given text with the one Teams keeps
+for the new one and lists the change, so nothing is written that the plan did not show; a forward to a
+sign-in name that is not the current target is a person or a voice app only when the script looks it up,
+and the plan says so. An announcement is sent only when it is a listed change, so an audio announcement
+is never cleared. `SharedVoicemail` needs an announcement. An audio announcement locks only the
+action it belongs to: another action has its own announcement, which can be given with it. A new
+action without an announcement plays the one Teams keeps for it, and the plan warns with that text
+(`storedPrompt`, or `storedPromptAudio` for an audio file). An object ID or sign-in name that starts
+with a digit is an account, not a phone number.
 
 Only a setting that differs from the tenant is sent. The first call returns each change with its
 old and new value; the second call with the `planId` saves them, one setting at a time, and a
 setting that fails does not stop the others. The object is read again before the save (a changed
 object refuses the plan) and after it, and the result says for each setting whether it was saved
-and whether the tenant shows it. Not changed by these tools: a menu with keys, a greeting that is
-an audio file, and holidays (use the holiday tools). The opening hours are in a schedule; when it
+and whether the tenant shows it. Not changed by these tools: a menu with keys, a greeting or an
+announcement that is an audio file, and holidays (use the holiday tools). The opening hours are in a schedule; when it
 is shared, the new hours apply to every auto attendant that uses it, and the tools say so.
 
 The desktop app has the same on the **Edit Settings** page, and an **Edit** button on the call
-queue and auto attendant lists.
+queue and auto attendant lists. Like the tool, the page sends only the fields the operator changed,
+and the announcement field shows the announcement (or lock) of the action and target it shows.
 
 ### The readable report
 
@@ -580,6 +603,55 @@ use the same read scripts, checks and change scripts (`PhoneNumbers`).
 - Nothing here releases a number from the inventory. `release_phone_number` is the separate,
   destructive tool for an unassigned Direct Routing number.
 
+### Members of a group
+
+The desktop app has this in the **Members** dialog of the **M365 Groups** page; the server has
+`list_group_members` (read-only) and `change_group_members`. Both use `GroupMembers`.
+
+- The group is given by object ID or exact display name; a name that several groups have is
+  refused. Users to add are given by sign-in name or object ID; members to remove by sign-in name
+  or object ID.
+- The check looks up every user and lists what is added, removed and skipped with the reason (not
+  found, a member already, not a member, given to add and to remove). The plan is bound to the
+  members at the check: a group that changed after it refuses the plan.
+- Microsoft Graph changes only Microsoft 365 groups and cloud security groups. A dynamic, synced,
+  mail-enabled security, distribution or role-assignable group is refused with the reason.
+- Each member is changed on its own step; one that fails does not stop the others. A new read of
+  the group confirms each member. A call queue that takes its agents from the group follows after
+  some minutes.
+
+### Caller ID policies
+
+The desktop app has these on the **Caller ID** page; the server has `list_caller_id_policies` and
+`caller_id_effective_policy` (both read-only) and `assign_caller_id_policy`. Both use
+`CallerIdPolicies`.
+
+| Task | Tool |
+|---|---|
+| What each policy shows (anonymous, the user's number, a resource account's number), its resource account with sign-in name and number, the groups with their rank, and findings | `list_caller_id_policies` |
+| Which policy one user gets, and from where (direct, a group with its rank, or Global) | `caller_id_effective_policy` |
+| Give a policy to a user or a group at a rank, or take it away | `assign_caller_id_policy` |
+
+- Findings: `resourceAccountMissing`, `resourceAccountWithoutNumber`, `legacyServiceSubstitute`
+  (the retired Service substitute; Teams supports Anonymous, LineUri and Resource) and
+  `policyMissing` (a group assignment of a policy that does not exist).
+- A direct assignment wins over every group; among groups rank 1 wins over 2. The effective policy
+  is what `Get-CsUserPolicyAssignment` reports; an empty answer is the Global policy, and the tool
+  says so.
+- Teams has no command that changes a group assignment: a change removes it
+  (`Remove-CsGroupPolicyAssignment`) and adds the new one (`New-CsGroupPolicyAssignment`). The
+  rank defaults to the group's rank now (never past the last place), or after the last one. Until
+  the new assignment reaches the members they get another group's policy or Global; the plan warns
+  (`groupGap`). When the add fails, the script gives the group its old policy and rank back and
+  `stepResults` says whether that worked (`oldAssignmentRestored`); when it did not,
+  `groupHasNoPolicy` says the group has none now. A rank change is confirmed only when the new read
+  shows the new rank. The Global policy cannot be given to a group.
+- Taking a user's direct assignment away (`Global` or no policy) while the user is in a group with
+  a policy gives that group's policy, not Global; the plan warns (`groupPolicyApplies`).
+- A group assignment reaches the members in the background and can take several hours; the
+  result says so. A new read confirms the assignment itself.
+- Creating and changing policies stays in the Teams admin center.
+
 ### Audio files and the application they belong to
 
 Teams keeps an audio file for one application, and only that application finds it:
@@ -685,6 +757,14 @@ health rule "call queue without agents" counts the same agents: a queue with use
 reported, also when Teams has not listed them yet. The documentation part of a backup,
 `tenant_details` and the tenant report still count only the agents Teams lists (their script is
 unchanged), so right after a queue is created they can show fewer agents than `list_call_queues`.
+
+The health rule "auto attendants without after-hours handling" looks at how such an auto attendant
+answers. One that transfers every call to a person or an external number around the clock is the usual
+on-call (Pikett) flow: it is reported as a note (`…:around-the-clock:<id>`, Information) to confirm and
+suppress, not as a warning. One that transfers every call to a call queue or auto attendant stays a
+warning (`…:missing:<id>`), and its text says that it transfers around the clock and when to suppress it.
+A suppression of the warning that an older version reported for an auto attendant also hides its note,
+and restoring the note drops both. The desktop Health Check page uses the same rules.
 
 The scripts write each object as one line of fields separated by `|`, and a name can hold a `|` too
 ("Support | Zurich"). A snapshot and the list tools find where a name ends from the other fields

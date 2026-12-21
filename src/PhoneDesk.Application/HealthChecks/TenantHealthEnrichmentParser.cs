@@ -27,10 +27,12 @@ public sealed class TenantHealthEnrichmentParser : ITenantHealthEnrichmentParser
                 parts[2]))
             .OrderBy(item => item.ObjectId, StringComparer.Ordinal)
             .ToArray();
-        var autoAttendants = Rows(rawOutput, "HEALTH_AA:", 2)
+        // The routing field was added later; a row without it reads as Other.
+        var autoAttendants = Rows(rawOutput, "HEALTH_AA:", 2, 3)
             .Select(parts => new AutoAttendantHealthState(
                 parts[0],
-                ParseBoolean(parts[1], "auto-attendant after-hours state")))
+                ParseBoolean(parts[1], "auto-attendant after-hours state"),
+                parts.Length > 2 ? ParseRouting(parts[2]) : AutoAttendantDefaultRouting.Other))
             .OrderBy(item => item.Identity, StringComparer.Ordinal)
             .ToArray();
         var serviceNumbers = Rows(rawOutput, "HEALTH_PHONE:", 2)
@@ -46,6 +48,9 @@ public sealed class TenantHealthEnrichmentParser : ITenantHealthEnrichmentParser
     }
 
     private static IReadOnlyList<string[]> Rows(string rawOutput, string prefix, int fieldCount)
+        => Rows(rawOutput, prefix, fieldCount, fieldCount);
+
+    private static IReadOnlyList<string[]> Rows(string rawOutput, string prefix, int minimumFields, int maximumFields)
     {
         var rows = new List<string[]>();
         foreach (var rawLine in rawOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
@@ -56,7 +61,7 @@ public sealed class TenantHealthEnrichmentParser : ITenantHealthEnrichmentParser
                 continue;
             }
             var parts = line[prefix.Length..].Split('|').Select(part => part.Trim()).ToArray();
-            if (parts.Length != fieldCount)
+            if (parts.Length < minimumFields || parts.Length > maximumFields)
             {
                 throw new InvalidDataException($"Malformed {prefix.TrimEnd(':')} health-check row.");
             }
@@ -64,6 +69,11 @@ public sealed class TenantHealthEnrichmentParser : ITenantHealthEnrichmentParser
         }
         return rows;
     }
+
+    private static AutoAttendantDefaultRouting ParseRouting(string value)
+        => Enum.GetNames<AutoAttendantDefaultRouting>().Contains(value, StringComparer.Ordinal)
+            ? Enum.Parse<AutoAttendantDefaultRouting>(value)
+            : throw new InvalidDataException($"Invalid auto-attendant routing '{value}'.");
 
     private static bool ParseBoolean(string value, string description)
         => bool.TryParse(value, out var parsed)

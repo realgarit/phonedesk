@@ -111,7 +111,11 @@ public sealed class TenantHealthCheckService
         }
         else
         {
-            ids.Remove(findingId);
+            // Restoring a finding also drops the older ID that hid it.
+            foreach (var id in TenantHealthRuleCatalog.SuppressionIds(findingId))
+            {
+                ids.Remove(id);
+            }
         }
 
         return _preferencesStore.Save(tenantId, preferences with { SuppressedFindingIds = ids });
@@ -133,8 +137,8 @@ public sealed class TenantHealthCheckService
             .Select(rule => rule.RuleId)
             .ToHashSet(StringComparer.Ordinal);
         var findings = _evaluation.Evaluate(context, enabledRuleIds);
-        var active = findings.Where(finding => !preferences.SuppressedFindingIds.Contains(finding.FindingId)).ToArray();
-        var suppressed = findings.Where(finding => preferences.SuppressedFindingIds.Contains(finding.FindingId)).ToArray();
+        var active = findings.Where(finding => !TenantHealthRuleCatalog.IsSuppressed(finding, preferences.SuppressedFindingIds)).ToArray();
+        var suppressed = findings.Where(finding => TenantHealthRuleCatalog.IsSuppressed(finding, preferences.SuppressedFindingIds)).ToArray();
 
         _cache.Set(new TenantHealthCheckResult(
             context.TenantId,

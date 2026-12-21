@@ -12,6 +12,29 @@ public static class TenantHealthRuleCatalog
     public const string UnassignedServiceNumber = "unassigned-service-number";
     public const string ResourceAccountUsageLocation = "resource-account-usage-location";
 
+    /// <summary>Variant of <see cref="AutoAttendantWithoutAfterHours"/>: no after-hours handling, reported as a warning.</summary>
+    public const string MissingVariant = "missing";
+
+    /// <summary>Variant of <see cref="AutoAttendantWithoutAfterHours"/>: an on-call flow that transfers around the clock, a note.</summary>
+    public const string AroundTheClockVariant = "around-the-clock";
+
+    /// <summary>
+    /// The finding IDs whose suppression hides this finding: its own, and for the on-call note the
+    /// ID of the after-hours warning the same attendant had before. An operator who suppressed that
+    /// warning keeps the note hidden.
+    /// </summary>
+    public static IReadOnlyList<string> SuppressionIds(string findingId)
+    {
+        var aroundTheClock = $"{AutoAttendantWithoutAfterHours}:{AroundTheClockVariant}:";
+        return findingId.StartsWith(aroundTheClock, StringComparison.Ordinal)
+            ? new[] { findingId, $"{AutoAttendantWithoutAfterHours}:{MissingVariant}:{findingId[aroundTheClock.Length..]}" }
+            : new[] { findingId };
+    }
+
+    /// <summary>Whether a finding is suppressed by one of <see cref="SuppressionIds"/>.</summary>
+    public static bool IsSuppressed(TenantHealthFinding finding, IReadOnlySet<string> suppressedIds)
+        => SuppressionIds(finding.FindingId).Any(suppressedIds.Contains);
+
     public static IReadOnlyList<TenantHealthRuleDefinition> Rules { get; } =
     [
         new(
@@ -140,6 +163,55 @@ public static class TenantHealthRuleCatalog
         foreach (var attendant in context.Topology.AutoAttendants.Where(attendant =>
                      !states[attendant.Identity].HasAfterHoursHandling))
         {
+            // Without after-hours handling an auto attendant answers the same way around the clock.
+            // When that is one automatic transfer to a person or an external number, it is the
+            // usual on-call (Pikett) flow, which is mostly intended: a note to confirm, not a
+            // warning. A transfer to a call queue is also what an ordinary attendant does whose
+            // after-hours handling was forgotten, so it stays a warning that says what it sees.
+            // A suppression of the warning also hides the note (TenantHealthCheckService).
+            var routing = states[attendant.Identity].DefaultRouting;
+            if (routing is AutoAttendantDefaultRouting.TransferToPerson or AutoAttendantDefaultRouting.TransferToPhone)
+            {
+                yield return Finding(
+                    AutoAttendantWithoutAfterHours,
+                    AroundTheClockVariant,
+                    TenantHealthSeverity.Information,
+                    "autoAttendant",
+                    attendant.Identity,
+                    Display(attendant.Name, attendant.Identity),
+                    routing == AutoAttendantDefaultRouting.TransferToPhone
+                        ? Text(
+                            "This auto attendant has no after-hours handling and transfers every call to an external phone number around the clock, as an on-call flow does.",
+                            "Diese automatische Telefonzentrale hat keine Anrufbehandlung ausserhalb der Geschäftszeiten und leitet jeden Anruf rund um die Uhr an eine externe Rufnummer weiter, wie es ein Pikett-Ablauf tut.")
+                        : Text(
+                            "This auto attendant has no after-hours handling and transfers every call to one person around the clock, as an on-call flow does.",
+                            "Diese automatische Telefonzentrale hat keine Anrufbehandlung ausserhalb der Geschäftszeiten und leitet jeden Anruf rund um die Uhr an eine Person weiter, wie es ein Pikett-Ablauf tut."),
+                    Text(
+                        "Confirm that the around-the-clock routing is intended, then suppress this note. Otherwise add an after-hours schedule and call flow.",
+                        "Bestätigen Sie, dass die Weiterleitung rund um die Uhr beabsichtigt ist, und blenden Sie diesen Hinweis dann aus. Andernfalls ergänzen Sie einen Zeitplan und Anrufablauf ausserhalb der Geschäftszeiten."),
+                    ConstantsService.Pages.AutoAttendants);
+                continue;
+            }
+
+            if (routing == AutoAttendantDefaultRouting.TransferToVoiceApp)
+            {
+                yield return Finding(
+                    AutoAttendantWithoutAfterHours,
+                    MissingVariant,
+                    TenantHealthSeverity.Warning,
+                    "autoAttendant",
+                    attendant.Identity,
+                    Display(attendant.Name, attendant.Identity),
+                    Text(
+                        "This auto attendant has no after-hours handling and transfers every call to a call queue or auto attendant around the clock.",
+                        "Diese automatische Telefonzentrale hat keine Anrufbehandlung ausserhalb der Geschäftszeiten und leitet jeden Anruf rund um die Uhr an eine Anrufwarteschleife oder automatische Telefonzentrale weiter."),
+                    Text(
+                        "When the target handles the hours itself (for example an on-call queue that forwards to a duty number), suppress this warning. Otherwise add an after-hours schedule and call flow.",
+                        "Wenn das Ziel die Zeiten selbst behandelt (zum Beispiel eine Pikett-Warteschleife, die an eine Bereitschaftsnummer weiterleitet), blenden Sie diese Warnung aus. Andernfalls ergänzen Sie einen Zeitplan und Anrufablauf ausserhalb der Geschäftszeiten."),
+                    ConstantsService.Pages.AutoAttendants);
+                continue;
+            }
+
             yield return Finding(
                 AutoAttendantWithoutAfterHours,
                 "missing",

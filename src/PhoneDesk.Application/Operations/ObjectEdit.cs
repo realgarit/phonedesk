@@ -69,10 +69,16 @@ public sealed class EditAssessment
 
     public IReadOnlyList<HolidayBlocker> Blockers { get; init; } = Array.Empty<HolidayBlocker>();
 
-    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+    /// <summary>What does not stop the change but must be told, each with a code a head can show in its own language.</summary>
+    public IReadOnlyList<EditWarning> WarningDetails { get; init; } = Array.Empty<EditWarning>();
+
+    public IReadOnlyList<string> Warnings => WarningDetails.Select(warning => warning.Message).ToList();
 
     public bool CanApply => Blockers.Count == 0 && Changes.Count > 0;
 }
+
+/// <summary>A warning of a change: a code (sharedSchedule, phoneNetwork, promptKindAtRun, storedPrompt), the text, and the setting it is about.</summary>
+public sealed record EditWarning(string Code, string Message, string Field = "");
 
 public sealed record EditOutcome(string Key, string Label, bool Saved, string Message);
 
@@ -109,10 +115,12 @@ public static class ObjectEdit
         new EditField("agentGroups", "Agent groups (IDs)", EditFieldType.Text, "Object IDs of the groups whose members are the agents, separated by commas."),
         new EditField("overflowThreshold", "Overflow threshold (calls)", EditFieldType.Number, "How many calls may wait before the overflow action applies.") { Minimum = 0, Maximum = 200 },
         new EditField("overflowAction", "Overflow action", EditFieldType.Choice, "What happens to a call over the threshold.") { Choices = new[] { "DisconnectWithBusy", "Forward", "Voicemail", "SharedVoicemail" }, SentWith = "overflowTarget" },
-        new EditField("overflowTarget", "Overflow target", EditFieldType.Text, "Sign-in name or object ID of the account the call goes to. A group ID for SharedVoicemail.") { SentWith = "overflowAction" },
+        new EditField("overflowPrompt", "Announcement before the overflow action (spoken text)", EditFieldType.Text, "What callers hear before the overflow action. Teams keeps one announcement per action and kind of target; the one shown belongs to the current action. Empty for none.") { SentWith = "overflowAction" },
+        new EditField("overflowTarget", "Overflow target", EditFieldType.Text, "Sign-in name or object ID of the account the call goes to, or an external phone number (+41 44 123 45 67) for Forward. A group ID for SharedVoicemail.") { SentWith = "overflowAction" },
         new EditField("timeoutThreshold", "Timeout (seconds)", EditFieldType.Number, "How long a call may wait before the timeout action applies.") { Minimum = 0, Maximum = 2700 },
         new EditField("timeoutAction", "Timeout action", EditFieldType.Choice, "What happens to a call that waited too long.") { Choices = new[] { "Disconnect", "Forward", "Voicemail", "SharedVoicemail" }, SentWith = "timeoutTarget" },
-        new EditField("timeoutTarget", "Timeout target", EditFieldType.Text, "Sign-in name or object ID of the account the call goes to. A group ID for SharedVoicemail.") { SentWith = "timeoutAction" }
+        new EditField("timeoutPrompt", "Announcement before the timeout action (spoken text)", EditFieldType.Text, "What callers hear before the timeout action. Teams keeps one announcement per action and kind of target; the one shown belongs to the current action. Empty for none.") { SentWith = "timeoutAction" },
+        new EditField("timeoutTarget", "Timeout target", EditFieldType.Text, "Sign-in name or object ID of the account the call goes to, or an external phone number (+41 44 123 45 67) for Forward. A group ID for SharedVoicemail.") { SentWith = "timeoutAction" }
     };
 
     private static readonly IReadOnlyList<EditField> AutoAttendantFields = new[]
@@ -121,11 +129,11 @@ public static class ObjectEdit
         new EditField("timeZone", "Time zone", EditFieldType.Text, "The Windows time zone name, for example W. Europe Standard Time."),
         new EditField("greetingText", "Greeting in opening hours (spoken text)", EditFieldType.Text, "The text callers hear in opening hours. Empty for no greeting."),
         new EditField("defaultAction", "Action in opening hours", EditFieldType.Choice, "What happens to a call in opening hours.") { Choices = new[] { Disconnect, Transfer }, SentWith = "defaultTarget" },
-        new EditField("defaultTarget", "Target in opening hours", EditFieldType.Text, "Sign-in name or object ID of the account the call goes to: a resource account or a person.") { SentWith = "defaultAction" },
+        new EditField("defaultTarget", "Target in opening hours", EditFieldType.Text, "Sign-in name or object ID of the account the call goes to (a resource account or a person), or an external phone number (+41 44 123 45 67).") { SentWith = "defaultAction" },
         new EditField("businessHours", "Opening hours", EditFieldType.Hours, "One entry per day, for example: Mon 08:00-12:00,13:00-17:00; Tue 08:00-17:00; Sat closed. Times in steps of 15 minutes."),
         new EditField("afterHoursGreetingText", "Greeting after hours (spoken text)", EditFieldType.Text, "The text callers hear outside opening hours. Empty for no greeting."),
         new EditField("afterHoursAction", "Action after hours", EditFieldType.Choice, "What happens to a call outside opening hours.") { Choices = new[] { Disconnect, Transfer }, SentWith = "afterHoursTarget" },
-        new EditField("afterHoursTarget", "Target after hours", EditFieldType.Text, "Sign-in name or object ID of the account the call goes to.") { SentWith = "afterHoursAction" }
+        new EditField("afterHoursTarget", "Target after hours", EditFieldType.Text, "Sign-in name or object ID of the account the call goes to, or an external phone number (+41 44 123 45 67).") { SentWith = "afterHoursAction" }
     };
 
     public static IReadOnlyList<EditField> Fields(EditObjectKind kind)
@@ -206,15 +214,29 @@ public static class ObjectEdit
                 continue;
             }
 
+            // The lock of a queue announcement holds for the action it has now; another action has
+            // another announcement, so the exit decides (AssessExit).
+            if (state.Kind == EditObjectKind.CallQueue && IsPromptKey(field.Key) && state.Locked.ContainsKey(field.Key))
+            {
+                continue;
+            }
+
             if (state.Locked.TryGetValue(field.Key, out var reason))
             {
-                blockers.Add(new("locked", $"{field.Label} cannot be changed here: {reason}"));
+                blockers.Add(new("locked", $"{field.Label} cannot be changed here: {reason}", field.Key));
                 continue;
             }
 
             if (!state.Values.TryGetValue(field.Key, out var current))
             {
                 blockers.Add(new("notRead", $"{field.Label} was not read from the tenant, so it is not changed."));
+                continue;
+            }
+
+            // A target the tenant holds in a form this tool does not write (an old value) is not a
+            // change, and it does not block the other settings.
+            if (IsTarget(field) && string.Equals(given.Value.Trim(), current, StringComparison.OrdinalIgnoreCase))
+            {
                 continue;
             }
 
@@ -225,7 +247,9 @@ public static class ObjectEdit
             }
             catch (ArgumentException ex)
             {
-                blockers.Add(new("invalid", $"{field.Label}: {ex.Message}"));
+                blockers.Add(IsTarget(field) && PhoneTarget.LooksLikeNumber(given.Value)
+                    ? new("phoneNumber", $"{field.Label}: {ex.Message}", field.Key)
+                    : new("invalid", $"{field.Label}: {ex.Message}", field.Key));
                 continue;
             }
 
@@ -249,13 +273,33 @@ public static class ObjectEdit
             }
         }
 
-        var warnings = new List<string>();
-        if (changes.Any(change => change.Key == "businessHours") && state.Notes.Any(note => note.Contains("shared", StringComparison.OrdinalIgnoreCase)))
+        var warnings = new List<EditWarning>();
+        if (state.Kind == EditObjectKind.CallQueue)
         {
-            warnings.Add("The schedule of the opening hours is used by more than one auto attendant. The new hours apply to all of them.");
+            foreach (var exit in Exits)
+            {
+                AssessExit(state, wanted, exit, changes, blockers, warnings);
+            }
         }
 
-        return new EditAssessment { State = state, Changes = changes, Blockers = blockers, Warnings = warnings };
+        if (changes.Any(change => IsTargetKey(change.Key) && PhoneTarget.IsNumber(change.New)))
+        {
+            warnings.Add(new EditWarning(
+                "phoneNetwork",
+                "A call to an external number leaves through the resource account of this object. It needs a way to the phone network (Calling Plan, Operator Connect or Direct Routing); without it the transfer fails only on a real call. Make a test call.",
+                changes.First(change => IsTargetKey(change.Key) && PhoneTarget.IsNumber(change.New)).Key));
+        }
+
+        // The list follows the order of the settings, also for a change added above.
+        var order = fields.Select(field => field.Key).ToList();
+        changes = changes.OrderBy(change => order.IndexOf(change.Key)).ToList();
+
+        if (changes.Any(change => change.Key == "businessHours") && state.Notes.Any(note => note.Contains("shared", StringComparison.OrdinalIgnoreCase)))
+        {
+            warnings.Add(new EditWarning("sharedSchedule", "The schedule of the opening hours is used by more than one auto attendant. The new hours apply to all of them."));
+        }
+
+        return new EditAssessment { State = state, Changes = changes, Blockers = blockers, WarningDetails = warnings };
     }
 
     /// <summary>
@@ -295,6 +339,17 @@ public static class ObjectEdit
         foreach (var (key, value) in state.Scope)
         {
             values["scope" + char.ToUpperInvariant(key[0]) + key[1..]] = value;
+        }
+
+        // Which announcement each exit of a call queue writes, and whether it writes one: only an
+        // announcement the plan lists is sent, so an audio announcement is never cleared.
+        if (state.Kind == EditObjectKind.CallQueue)
+        {
+            foreach (var exit in Exits)
+            {
+                values[exit + "PromptKind"] = PromptKind(state, exit, values.GetValueOrDefault(exit + "Action") ?? string.Empty, values.GetValueOrDefault(exit + "Target") ?? string.Empty) ?? string.Empty;
+                values[exit + "PromptSend"] = assessment.Changes.Any(change => change.Key == exit + "Prompt") ? "true" : "false";
+            }
         }
 
         if (values.TryGetValue("businessHours", out var hours))
@@ -432,6 +487,274 @@ public static class ObjectEdit
         return resolved;
     }
 
+    /// <summary>The two exits of a call queue that send a call on: overflow and timeout.</summary>
+    private static readonly string[] Exits = { "overflow", "timeout" };
+
+    /// <summary>The announcement kinds Teams keeps per exit, as in Set-CsCallQueue -Overflow&lt;kind&gt;TextToSpeechPrompt.</summary>
+    public static readonly IReadOnlyList<string> PromptKinds = new[] { "Disconnect", "RedirectPerson", "RedirectVoiceApp", "RedirectPhoneNumber", "RedirectVoicemail", "SharedVoicemail" };
+
+    /// <summary>The lock reason of a queue announcement that is an audio file (the read script writes the same text).</summary>
+    public const string LockPromptAudio = "The announcement is an audio file. Replace it in the Teams admin center.";
+
+    /// <summary>The end of the lock reason of a queue announcement whose target kind is not known (the read script writes the same text).</summary>
+    public const string LockPromptKindUnknownEnd = "target is not known here, so its announcement is changed in the Teams admin center.";
+
+    /// <summary>A forward to a sign-in name or a new object ID: person or voice app is known only when the script looks the account up.</summary>
+    public const string PromptKindResolvedAtRun = "Redirect";
+
+    /// <summary>
+    /// The announcement an exit plays with its action and target: Disconnect, RedirectPerson,
+    /// RedirectVoiceApp, RedirectPhoneNumber, RedirectVoicemail or SharedVoicemail. A forward to a
+    /// target the tenant has already takes the kind the tenant reported for it; a forward to another
+    /// account is <see cref="PromptKindResolvedAtRun"/>. Null when the kind cannot be told.
+    /// </summary>
+    public static string? PromptKind(EditObjectState state, string exit, string action, string target)
+    {
+        switch (action)
+        {
+            case "Disconnect" or "DisconnectWithBusy":
+                return "Disconnect";
+            case "Voicemail":
+                return "RedirectVoicemail";
+            case "SharedVoicemail":
+                return "SharedVoicemail";
+            case "Forward":
+                if (PhoneTarget.IsNumber(target))
+                {
+                    return "RedirectPhoneNumber";
+                }
+
+                var current = state.Values.TryGetValue(exit + "Target", out var now) ? now : string.Empty;
+                if (target.Length > 0 && string.Equals(target, current, StringComparison.OrdinalIgnoreCase))
+                {
+                    var type = state.Scope.TryGetValue(exit + "TargetType", out var reported) ? reported : string.Empty;
+                    return type switch
+                    {
+                        "User" => "RedirectPerson",
+                        "ApplicationEndpoint" or "ApplicationInstance" or "ConfigurationEndpoint" => "RedirectVoiceApp",
+                        "Phone" => "RedirectPhoneNumber",
+                        _ => null
+                    };
+                }
+
+                return target.Length > 0 ? PromptKindResolvedAtRun : null;
+            default:
+                return null;
+        }
+    }
+
+    private static string StoredPrompt(EditObjectState state, string exit, string kind)
+        => state.Scope.TryGetValue(exit + "Prompt" + kind, out var text) ? text : string.Empty;
+
+    private static bool AudioPrompt(EditObjectState state, string exit, string kind)
+        => state.Scope.TryGetValue(exit + "PromptAudio", out var kinds)
+           && kinds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(kind, StringComparer.Ordinal);
+
+    /// <summary>
+    /// The announcement of an exit after its action or target changes. Teams keeps one text per
+    /// kind (a forward to a person has another than a forward to a number), so a new kind means
+    /// another stored text: the change compares with that one, and the plan lists it, so nothing is
+    /// written that the operator did not see.
+    /// </summary>
+    private static void AssessExit(
+        EditObjectState state, IReadOnlyDictionary<string, string?> wanted, string exit,
+        List<EditChange> changes, List<HolidayBlocker> blockers, List<EditWarning> warnings)
+    {
+        var actionKey = exit + "Action";
+        var targetKey = exit + "Target";
+        var promptKey = exit + "Prompt";
+        var field = Fields(state.Kind).First(item => item.Key == promptKey);
+        var locked = state.Locked.TryGetValue(promptKey, out var lockReason);
+        var given = wanted.FirstOrDefault(pair => string.Equals(pair.Key, promptKey, StringComparison.OrdinalIgnoreCase)).Value?.Trim();
+        if (!changes.Any(change => change.Key == actionKey || change.Key == targetKey || change.Key == promptKey))
+        {
+            if (locked && given is not null)
+            {
+                blockers.Add(new("locked", $"{field.Label} cannot be changed here: {lockReason}", promptKey));
+            }
+
+            return;
+        }
+
+        string Now(string key) => state.Values.TryGetValue(key, out var value) ? value : string.Empty;
+        string After(string key) => changes.FirstOrDefault(change => change.Key == key)?.New ?? Now(key);
+        var actionAfter = After(actionKey);
+        var targetAfter = After(targetKey);
+        if (PhoneTarget.IsNumber(targetAfter) && actionAfter is "Voicemail" or "SharedVoicemail")
+        {
+            blockers.Add(new("targetKind", $"{actionAfter} takes a person or a group, not a phone number. A phone number works with Forward.", targetKey));
+        }
+
+        var kindBefore = PromptKind(state, exit, Now(actionKey), Now(targetKey));
+        var kindAfter = PromptKind(state, exit, actionAfter, targetAfter);
+        if (kindAfter is null || kindAfter == kindBefore)
+        {
+            // The same announcement as now: its lock (an audio file, a target of unknown kind) holds.
+            if (locked && given is not null)
+            {
+                blockers.Add(new("locked", $"{field.Label} cannot be changed here: {lockReason}", promptKey));
+            }
+        }
+        else
+        {
+            changes.RemoveAll(change => change.Key == promptKey);
+            if (kindAfter == PromptKindResolvedAtRun)
+            {
+                // An empty text is a change too when the field showed a text: the new target then gets no announcement.
+                if (given is not null && (given.Length > 0 || Now(promptKey).Length > 0))
+                {
+                    if (AudioPrompt(state, exit, "RedirectPerson") || AudioPrompt(state, exit, "RedirectVoiceApp"))
+                    {
+                        blockers.Add(new("promptAudio", $"{field.Label} cannot be changed here: the announcement for a forward to a person or a voice app is an audio file. Replace it in the Teams admin center.", promptKey));
+                    }
+                    else
+                    {
+                        changes.Add(new EditChange(promptKey, field.Label, string.Empty, given));
+                        warnings.Add(new EditWarning("promptKindAtRun", $"{field.Label}: it is saved for the kind of the new target (a person, or a call queue or auto attendant), which is known when the change runs.", promptKey));
+                    }
+                }
+            }
+            else
+            {
+                var stored = StoredPrompt(state, exit, kindAfter);
+                if (given is not null && !string.Equals(given, stored, StringComparison.Ordinal))
+                {
+                    if (AudioPrompt(state, exit, kindAfter))
+                    {
+                        blockers.Add(new("promptAudio", $"{field.Label} cannot be changed here: the announcement for the new action is an audio file. Replace it in the Teams admin center.", promptKey));
+                    }
+                    else
+                    {
+                        changes.Add(new EditChange(promptKey, field.Label, stored, given));
+                    }
+                }
+                else if (given is null && AudioPrompt(state, exit, kindAfter))
+                {
+                    // Teams keeps one announcement per action and target kind: the new one plays what it holds already.
+                    warnings.Add(new EditWarning("storedPromptAudio", $"{field.Label}: the new action plays the audio file Teams keeps for it.", promptKey));
+                }
+                else if (given is null && stored.Length > 0)
+                {
+                    warnings.Add(new EditWarning(
+                        "storedPrompt",
+                        $"{field.Label}: the new action plays the announcement Teams keeps for it: \"{stored}\". Give {promptKey} to change it.",
+                        promptKey));
+                }
+            }
+        }
+
+        if (actionAfter == "SharedVoicemail" && !AudioPrompt(state, exit, "SharedVoicemail"))
+        {
+            var text = changes.FirstOrDefault(change => change.Key == promptKey)?.New
+                       ?? (kindAfter == kindBefore ? Now(promptKey) : StoredPrompt(state, exit, "SharedVoicemail"));
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                blockers.Add(new("announcementMissing", $"SharedVoicemail needs an announcement. Give {promptKey}.", promptKey));
+            }
+        }
+    }
+
+    private static bool IsTargetKey(string key) => key.EndsWith("Target", StringComparison.Ordinal);
+
+    private static bool IsPromptKey(string key) => key is "overflowPrompt" or "timeoutPrompt";
+
+    /// <summary>The announcement an exit would play with an action and a target, as a page shows it.</summary>
+    /// <param name="Kind">The announcement kind, <see cref="PromptKindResolvedAtRun"/>, or null when it cannot be told.</param>
+    /// <param name="Text">The text Teams keeps for it (empty for a kind known only at run).</param>
+    /// <param name="LockReason">Why it cannot be changed here, or null.</param>
+    public sealed record ExitPrompt(string? Kind, string Text, string? LockReason);
+
+    /// <summary>
+    /// The announcement of a call queue exit (overflow or timeout) for the action and target a page
+    /// shows: the one of today, or, for another action or target kind, the one Teams keeps for that.
+    /// </summary>
+    public static ExitPrompt PromptFor(EditObjectState state, string exit, string action, string target)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var promptKey = exit + "Prompt";
+        string Now(string key) => state.Values.TryGetValue(key, out var value) ? value : string.Empty;
+        var typed = (target ?? string.Empty).Trim();
+        var normalized = PhoneTarget.LooksLikeNumber(typed) ? PhoneTarget.Normalize(typed) ?? typed : typed;
+        var kindNow = PromptKind(state, exit, Now(exit + "Action"), Now(exit + "Target"));
+        var kind = PromptKind(state, exit, action ?? string.Empty, normalized);
+        if (kind is null || kind == kindNow)
+        {
+            return new(kindNow, Now(promptKey), state.Locked.TryGetValue(promptKey, out var reason) ? reason : null);
+        }
+
+        if (kind == PromptKindResolvedAtRun)
+        {
+            return new(kind, string.Empty,
+                AudioPrompt(state, exit, "RedirectPerson") || AudioPrompt(state, exit, "RedirectVoiceApp") ? LockPromptAudio : null);
+        }
+
+        return new(kind, StoredPrompt(state, exit, kind), AudioPrompt(state, exit, kind) ? LockPromptAudio : null);
+    }
+
+    /// <summary>
+    /// An external phone number as a call target. Teams keeps it as <c>tel:+</c> and the digits of
+    /// the E.164 number; the operator may write it with spaces, dashes, a <c>tel:</c> prefix or a
+    /// leading 00.
+    /// </summary>
+    public static class PhoneTarget
+    {
+        public const string Prefix = "tel:";
+
+        /// <summary>
+        /// True when the text is meant as a phone number: it starts with + or tel:, or it is digits
+        /// with the separators a number is written with. An object ID or a sign-in name that starts
+        /// with a digit is not a number.
+        /// </summary>
+        public static bool LooksLikeNumber(string? text)
+        {
+            var value = (text ?? string.Empty).Trim();
+            if (value.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) || value.StartsWith('+'))
+            {
+                return true;
+            }
+
+            return value.Length > 0 && char.IsAsciiDigit(value[0]) && !Guid.TryParse(value, out _)
+                   && value.All(character => char.IsAsciiDigit(character) || character is ' ' or '-' or '.' or '/' or '(' or ')');
+        }
+
+        public static bool IsNumber(string? text)
+            => (text ?? string.Empty).StartsWith(Prefix + "+", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The number as Teams keeps it (<c>tel:+41441234567</c>), or null when it is not a valid E.164 number.</summary>
+        public static string? Normalize(string? text)
+        {
+            var value = (text ?? string.Empty).Trim();
+            if (value.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                value = value[Prefix.Length..];
+            }
+
+            var compact = new StringBuilder();
+            foreach (var character in value)
+            {
+                if (character is ' ' or '-' or '.' or '/' or '(' or ')')
+                {
+                    continue;
+                }
+
+                compact.Append(character);
+            }
+
+            var number = compact.ToString();
+            if (number.StartsWith("00", StringComparison.Ordinal))
+            {
+                number = "+" + number[2..];
+            }
+
+            if (number.Length < 2 || number[0] != '+' || number[1] == '0' || !number[1..].All(char.IsAsciiDigit) || number.Length - 1 is < 7 or > 15)
+            {
+                return null;
+            }
+
+            return Prefix + number;
+        }
+    }
+
     private static string StepOf(EditField field)
         => field.SentWith is null ? field.Key : field.Type == EditFieldType.Choice ? field.Key : field.SentWith;
 
@@ -445,6 +768,7 @@ public static class ObjectEdit
                 EditFieldType.Bool => string.Equals(text, "true", StringComparison.OrdinalIgnoreCase) ? "true" : "false",
                 EditFieldType.Hours => BusinessHours.Format(BusinessHours.Parse(text)),
                 EditFieldType.Choice => field.Choices.FirstOrDefault(choice => string.Equals(choice, text, StringComparison.OrdinalIgnoreCase)) ?? text,
+                _ when IsTarget(field) && PhoneTarget.IsNumber(text) => PhoneTarget.Normalize(text) ?? text,
                 _ => text
             };
         }
@@ -490,6 +814,12 @@ public static class ObjectEdit
                     return string.Join(",", ids.Select(id => Guid.Parse(id).ToString("D")));
                 }
 
+                if (IsTarget(field) && PhoneTarget.LooksLikeNumber(text))
+                {
+                    return PhoneTarget.Normalize(text)
+                        ?? throw new ArgumentException($"'{value}' is not a phone number in international form, for example +41 44 123 45 67.");
+                }
+
                 if (field.Key is "language" or "timeZone" && text.Length == 0)
                 {
                     throw new ArgumentException("A value is needed.");
@@ -498,6 +828,8 @@ public static class ObjectEdit
                 return text;
         }
     }
+
+    private static bool IsTarget(EditField field) => IsTargetKey(field.Key);
 
     private static string Clock(TimeSpan time)
         => time == TimeSpan.FromHours(24) ? "1.00:00" : time.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
@@ -596,18 +928,45 @@ public static class ObjectEdit
 
     private const string Helpers = """
         $pdGuid = '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
-        $pdResolve = {
-            param($pdTarget)
-            $pdText = ([string]$pdTarget).Trim()
-            if (-not $pdText) { return $null }
-            if ($pdText -match $pdGuid) { return $pdText }
+        $pdLookup = {
+            param($pdText)
             $pdUser = Get-CsOnlineUser -Identity $pdText -ErrorAction Stop
             if (-not $pdUser) { throw "The account '$pdText' was not found." }
-            Write-Host "PDEDIT_TARGET: $pdText|$([string]$pdUser.Identity)"
-            return [string]$pdUser.Identity
+            if ($pdText -notmatch $pdGuid) { Write-Host "PDEDIT_TARGET: $pdText|$([string]$pdUser.Identity)" }
+            $pdFoundKind = if ("$($pdUser.AccountType)" -eq 'ResourceAccount') { 'RedirectVoiceApp' } else { 'RedirectPerson' }
+            return [pscustomobject]@{ Id = [string]$pdUser.Identity; Kind = $pdFoundKind }
+        }
+        $pdExit = {
+            param($pdName, $pdKey, $pdDisconnect)
+            $pdParameters = @{ Identity = $pdEditId; WarningAction = 'SilentlyContinue'; ErrorAction = 'Stop' }
+            $pdAction = [string]$pdEdit."${pdKey}Action"
+            $pdParameters["${pdName}Action"] = $pdAction
+            $pdKind = [string]$pdEdit."${pdKey}PromptKind"
+            $pdSend = ([string]$pdEdit."${pdKey}PromptSend") -eq 'true'
+            $pdTarget = ([string]$pdEdit."${pdKey}Target").Trim()
+            if ($pdTarget -and $pdAction -ne $pdDisconnect) {
+                # A phone number, a group of a shared voicemail and a known account ID go as they are.
+                if ($pdTarget -match '^tel:' -or $pdAction -eq 'SharedVoicemail' -or ($pdTarget -match $pdGuid -and -not ($pdSend -and $pdKind -eq 'Redirect'))) {
+                    $pdParameters["${pdName}ActionTarget"] = $pdTarget
+                }
+                else {
+                    $pdAccount = & $pdLookup $pdTarget
+                    $pdParameters["${pdName}ActionTarget"] = $pdAccount.Id
+                    if ($pdKind -eq 'Redirect') { $pdKind = $pdAccount.Kind }
+                }
+            }
+            if ($pdSend) {
+                if (-not $pdKind -or $pdKind -eq 'Redirect') { throw 'The kind of the target is not known, so the announcement was not saved.' }
+                $pdText = [string]$pdEdit."${pdKey}Prompt"
+                $pdParameters["${pdName}${pdKind}TextToSpeechPrompt"] = if ($pdText) { $pdText } else { $null }
+            }
+            Set-CsCallQueue @pdParameters | Out-Null
         }
         $pdEntity = {
             param($pdTarget)
+            if (([string]$pdTarget).Trim() -match '^tel:') {
+                return (New-CsAutoAttendantCallableEntity -Identity ([string]$pdTarget).Trim() -Type ExternalPstn -ErrorAction Stop)
+            }
             $pdUser = Get-CsOnlineUser -Identity ([string]$pdTarget).Trim() -ErrorAction Stop
             if (-not $pdUser) { throw "The account '$pdTarget' was not found." }
             Write-Host "PDEDIT_TARGET: $(([string]$pdTarget).Trim())|$([string]$pdUser.Identity)"
@@ -656,15 +1015,9 @@ public static class ObjectEdit
             "    $pdGroups = @(([string]$pdEdit.agentGroups).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })\n" +
             "    Set-CsCallQueue -Identity $pdEditId -DistributionLists $pdGroups -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null",
         ["overflowThreshold"] = "    Set-CsCallQueue -Identity $pdEditId -OverflowThreshold ([int]$pdEdit.overflowThreshold) -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null",
-        ["overflowAction"] =
-            "    $pdTargetId = (& $pdResolve $pdEdit.overflowTarget)\n" +
-            "    if ($pdTargetId -and ([string]$pdEdit.overflowAction) -ne 'DisconnectWithBusy') { Set-CsCallQueue -Identity $pdEditId -OverflowAction ([string]$pdEdit.overflowAction) -OverflowActionTarget $pdTargetId -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null }\n" +
-            "    else { Set-CsCallQueue -Identity $pdEditId -OverflowAction ([string]$pdEdit.overflowAction) -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null }",
+        ["overflowAction"] = "    & $pdExit 'Overflow' 'overflow' 'DisconnectWithBusy'",
         ["timeoutThreshold"] = "    Set-CsCallQueue -Identity $pdEditId -TimeoutThreshold ([int]$pdEdit.timeoutThreshold) -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null",
-        ["timeoutAction"] =
-            "    $pdTargetId = (& $pdResolve $pdEdit.timeoutTarget)\n" +
-            "    if ($pdTargetId -and ([string]$pdEdit.timeoutAction) -ne 'Disconnect') { Set-CsCallQueue -Identity $pdEditId -TimeoutAction ([string]$pdEdit.timeoutAction) -TimeoutActionTarget $pdTargetId -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null }\n" +
-            "    else { Set-CsCallQueue -Identity $pdEditId -TimeoutAction ([string]$pdEdit.timeoutAction) -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null }"
+        ["timeoutAction"] = "    & $pdExit 'Timeout' 'timeout' 'Disconnect'"
     };
 
     private const string GetAa = "    $pdAa = Get-CsAutoAttendant -Identity $pdEditId -ErrorAction Stop\n";
@@ -726,10 +1079,42 @@ public static class ObjectEdit
             }
             $pdLocked = [ordered]@{}
             $pdNotes = @()
+            $pdScope = [ordered]@{}
             if ($pdQ.WelcomeMusicResourceId) {
                 $pdLocked['greetingText'] = 'The greeting is an audio file. Replace it in the Teams admin center.'
             }
-            $pdDocument = [ordered]@{ id = [string]$pdQ.Identity; name = [string]$pdQ.Name; values = $pdValues; locked = $pdLocked; notes = @($pdNotes) }
+            # Teams keeps one announcement per exit, action and kind of target. All of them are read,
+            # so a plan is bound to them, and the one of the current action is shown.
+            foreach ($pdExitName in @('Overflow', 'Timeout')) {
+                $pdKey = $pdExitName.ToLowerInvariant()
+                $pdAction = [string]$pdQ."${pdExitName}Action"
+                $pdTarget = $pdQ."${pdExitName}ActionTarget"
+                $pdType = if ($pdTarget) { [string]$pdTarget.Type } else { '' }
+                $pdScope["${pdKey}TargetType"] = $pdType
+                $pdAudio = @()
+                foreach ($pdKind in @('Disconnect', 'RedirectPerson', 'RedirectVoiceApp', 'RedirectPhoneNumber', 'RedirectVoicemail', 'SharedVoicemail')) {
+                    $pdScope["${pdKey}Prompt$pdKind"] = [string]$pdQ."${pdExitName}${pdKind}TextToSpeechPrompt"
+                    if ($pdQ."${pdExitName}${pdKind}AudioFilePrompt") { $pdAudio += $pdKind }
+                }
+                $pdScope["${pdKey}PromptAudio"] = ($pdAudio -join ',')
+                $pdNow = switch ($pdAction) {
+                    'DisconnectWithBusy' { 'Disconnect' }
+                    'Disconnect' { 'Disconnect' }
+                    'Voicemail' { 'RedirectVoicemail' }
+                    'SharedVoicemail' { 'SharedVoicemail' }
+                    'Forward' {
+                        if ($pdType -eq 'Phone' -or ($pdTarget -and "$($pdTarget.Id)" -match '^tel:')) { 'RedirectPhoneNumber' }
+                        elseif ($pdType -in @('ApplicationEndpoint', 'ApplicationInstance', 'ConfigurationEndpoint')) { 'RedirectVoiceApp' }
+                        elseif ($pdType -eq 'User') { 'RedirectPerson' }
+                        else { '' }
+                    }
+                    default { '' }
+                }
+                if (-not $pdNow) { $pdLocked["${pdKey}Prompt"] = "The kind of the $pdKey target is not known here, so its announcement is changed in the Teams admin center." }
+                elseif ($pdAudio -contains $pdNow) { $pdLocked["${pdKey}Prompt"] = 'The announcement is an audio file. Replace it in the Teams admin center.' }
+                else { $pdValues["${pdKey}Prompt"] = [string]$pdQ."${pdExitName}${pdNow}TextToSpeechPrompt" }
+            }
+            $pdDocument = [ordered]@{ id = [string]$pdQ.Identity; name = [string]$pdQ.Name; values = $pdValues; locked = $pdLocked; notes = @($pdNotes); scope = $pdScope }
             Write-Host ("PDEDIT_JSON: " + (ConvertTo-Json -InputObject $pdDocument -Depth 6 -Compress))
             Write-Host "SUCCESS: Call queue read"
         }

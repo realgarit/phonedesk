@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.45.0](https://github.com/realgarit/phonedesk/compare/v3.44.3...v3.45.0) (2026-12-21)
+
+
+### Features
+
+* caller ID policies, group members, external targets and queue announcements ([c737b6d](https://github.com/realgarit/phonedesk/commit/c737b6dab7525fb1cf51cfaccd7dd59d3a17520f))
+* external phone targets, queue announcements and on-call health note ([7b5a945](https://github.com/realgarit/phonedesk/commit/7b5a94591535fc00a325acbe361769162b5071d0))
+* group members and caller ID policies in both heads ([014d023](https://github.com/realgarit/phonedesk/commit/014d0237f2cfaceff5e0325572814b714afead44))
+
+
+### Bug Fixes
+
+* independent review findings for announcements, caller ID and members ([f48804b](https://github.com/realgarit/phonedesk/commit/f48804bb1e2969369c0acae209b3767e1728c252))
+* review findings for targets, announcements, group members and caller ID ([e1485bd](https://github.com/realgarit/phonedesk/commit/e1485bd1f7a9b399b535df6aaa8185cbef3da017))
+
 ## [3.44.3](https://github.com/realgarit/phonedesk/compare/v3.44.2...v3.44.3) (2026-12-14)
 
 

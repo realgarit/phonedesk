@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.45.1](https://github.com/realgarit/phonedesk/compare/v3.45.0...v3.45.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* replace the deprecated postflight block in the Homebrew cask ([f27ff99](https://github.com/realgarit/phonedesk/commit/f27ff99e59ee814449428e3661ae903cebcc058a))
+* replace the deprecated postflight block in the Homebrew cask ([7dff335](https://github.com/realgarit/phonedesk/commit/7dff335451cdedd87e2e6398b90496389fb5b8f8))
+
 ## [3.45.0](https://github.com/realgarit/phonedesk/compare/v3.44.3...v3.45.0) (2026-12-21)
 
 

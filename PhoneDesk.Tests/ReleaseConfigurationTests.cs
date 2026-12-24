@@ -81,6 +81,20 @@ public sealed class ReleaseConfigurationTests
     }
 
     [Fact]
+    public void HomebrewCask_ClearsQuarantineWithInstallSteps()
+    {
+        // Without this step Gatekeeper kills the app, which is not notarized. Homebrew deprecated
+        // the postflight Ruby block, and a steps block accepts only literal arguments and {{tokens}}.
+        var root = FindRepositoryRoot();
+        var buildWorkflow = File.ReadAllText(Path.Combine(root, ".github", "workflows", "build.yml"));
+
+        Assert.Matches(
+            @"postflight_steps do\r?\n\s*run ""/usr/bin/xattr"",\r?\n\s*args: \[""-dr"", ""com\.apple\.quarantine"", ""\{\{appdir\}\}/PhoneDesk\.app""\]\r?\n\s*end",
+            buildWorkflow);
+        Assert.DoesNotContain("postflight do", buildWorkflow);
+    }
+
+    [Fact]
     public void McpServer_IsPublishedIntoTheAppFolderInEveryPackagingJob()
     {
         // The installers pack the app's publish folder. The server must be added to it right after

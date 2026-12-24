@@ -52,7 +52,7 @@ Release-please repeatedly created v4.0.0 PRs because old squashed commit `0406e3
 ### macOS signing & Homebrew delivery
 
 - Sign publish output BEFORE .app assembly (`Scripts/package-macos.sh`); bundle is never sealed (codesign rejects .NET managed-dll layout as nested code).
-- Homebrew cask (`realgarit/homebrew-tap`) needs `postflight` stripping `com.apple.quarantine` — Homebrew quarantines cask downloads and Gatekeeper SIGKILLs (exit 137) quarantined ad-hoc/self-signed binaries.
+- Homebrew cask (`realgarit/homebrew-tap`) needs a `postflight_steps` `run` step (the `postflight` Ruby block is deprecated) stripping `com.apple.quarantine` — Homebrew quarantines cask downloads and Gatekeeper SIGKILLs (exit 137) quarantined ad-hoc/self-signed binaries.
 - `bump-homebrew-cask` job pushes via `PAT_TOKEN`.
 
 ## CI
